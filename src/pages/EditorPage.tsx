@@ -13,6 +13,7 @@ import { RightInspector } from '../components/editor/RightInspector';
 import { BottomTimelineBar } from '../components/editor/BottomTimelineBar';
 import { AIDirectorModal } from '../components/editor/AIDirectorModal';
 import { ExportModal } from '../components/editor/ExportModal';
+import { PromptCommandBar } from '../components/editor/PromptCommandBar';
 
 export default function EditorPage() {
   const { id } = useParams();
@@ -147,6 +148,7 @@ export default function EditorPage() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-navy-950">
       <EditorToolbar onSave={handleSave} onOpenModal={setModal} />
+      {!isPreview && <PromptCommandBar />}
 
       <div className="flex min-h-0 flex-1">
         {!isPreview && <LeftAssetPanel />}

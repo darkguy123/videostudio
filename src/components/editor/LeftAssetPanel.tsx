@@ -3,6 +3,7 @@ import { Boxes, Building2, Eye, EyeOff, Layers, Lock, Trash2, Unlock, Upload, Us
 import { useEditorStore } from '../../lib/editorStore';
 import type { CharacterConfig, CharacterPreset, EnvironmentPreset, PropPreset } from '../../lib/editorTypes';
 import { listCharactersLocal } from '../../lib/studioDb';
+import { CHARACTER_LIBRARY } from '../../lib/characterLibrary';
 import { uploadFileToAaPanel } from '../../lib/aapanelStorage';
 import { useAuth } from '../../lib/auth';
 import { inspectGLBFile } from './ImportedGLBModel';
@@ -177,6 +178,39 @@ export function LeftAssetPanel() {
                 </div>
               </>
             )}
+            <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Rigged 3D Character Library</p>
+            <div className="grid grid-cols-1 gap-1.5">
+              {CHARACTER_LIBRARY.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() =>
+                    addObject({
+                      name: item.config.name,
+                      kind: 'character',
+                      preset: item.config.gender === 'female' ? 'female' : 'male',
+                      position: [0, 0, 0],
+                      rotation: [0, 0, 0],
+                      scale: [1, 1, 1],
+                      color: item.config.outfitColor,
+                      secondaryColor: item.config.skinTone,
+                      metalness: 0.05,
+                      roughness: 0.65,
+                      visible: true,
+                      locked: false,
+                      rigged: true,
+                      proceduralPose: 'idle',
+                      characterConfig: { id: crypto.randomUUID(), ...item.config },
+                      parentId: null,
+                    })
+                  }
+                  className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-2.5 py-2 text-left text-xs text-slate-200 hover:border-accent"
+                >
+                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: item.config.outfitColor }} />
+                  <span className="truncate">{item.config.name}</span>
+                </button>
+              ))}
+            </div>
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Procedural Cartoon Characters</p>
             <div className="grid grid-cols-1 gap-1.5">
               {CHARACTERS.map((c) => (

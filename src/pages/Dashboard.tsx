@@ -6,6 +6,7 @@ import {
   Layers, Activity, Mic, Music, Video, Download, History,
 } from 'lucide-react';
 import { Logo } from '../components/Logo';
+import { PromptVideoWizard } from '../components/PromptVideoWizard';
 import { useAuth } from '../lib/auth';
 import { useEditorStore } from '../lib/editorStore';
 import { supabase } from '../lib/supabase';
@@ -248,11 +249,12 @@ export function DashboardHome() {
   const name = (user?.user_metadata?.display_name as string | undefined) ?? user?.email?.split('@')[0];
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div><h1 className="text-2xl font-bold text-white">Welcome, {name} 👋</h1><p className="text-slate-400">Pick up where you left off or start something new.</p></div>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div><h1 className="text-2xl font-bold text-white">Welcome, {name} 👋</h1><p className="text-slate-400">Start with a simple prompt or pick up where you left off.</p></div>
         <NewProjectButton onCreated={reload} />
       </div>
-      <h2 className="mb-4 mt-10 font-semibold text-white">Recent Projects</h2>
+      <PromptVideoWizard />
+      <h2 className="mb-4 mt-4 font-semibold text-white">Recent Projects</h2>
       {error && <ErrorBox msg={error} />}
       {!projects ? <Loader2 className="animate-spin text-accent-soft" /> :
         projects.length === 0 && !error ? <Empty icon={FolderOpen} title="No projects yet" text="Create your first project to get started." /> :
