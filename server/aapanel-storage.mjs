@@ -48,7 +48,7 @@ function checkAuth(req) {
 }
 
 const server = http.createServer((req, res) => {
-  setCors(req);
+  setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
