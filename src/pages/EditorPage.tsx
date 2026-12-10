@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { AlertTriangle, Loader2 } from 'lucide-react';
+import { useEditorStore } from '../lib/editorStore';
+import { loadProjectDocument, saveProjectDocument } from '../lib/projects';
+import { EditorToolbar } from '../components/editor/EditorToolbar';
+import { LeftAssetPanel } from '../components/editor/LeftAssetPanel';
+import { Viewport3D } from '../components/editor/Viewport3D';
+import { RightInspector } from '../components/editor/RightInspector';
+import { BottomTimelineBar } from '../components/editor/BottomTimelineBar';
+import { AIDirectorModal } from '../components/editor/AIDirectorModal';
+
+export default function EditorPage() {
+  const { id } = useParams();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [modal, setModal] = useState<'ai' | 'export' | null>(null);
+
+  const {
+    initProject, projectId, projectTitle, doc, dirty, selectedId, isPreview, isPlaying,
+    setSaveStatus, markSaved, undo, redo, deleteObject, setTransformMode, setIsPlaying,
+  } = useEditorStore();
+
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    setLoading(true);
+    setLoadError(null);
+    loadProjectDocument(id)
+      .then((p) => {
+        if (!active) return;
+        initProject(p.id, p.title, p.document);
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setLoadError(e instanceof Error ? e.message : 'Project not found or access denied.');
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, initProject]);
+
+  const handleSave = useCallback(async () => {
+    if (!projectId) return;
+    setSaveStatus('saving');
+    try {
+      // Strip transient blob: URLs before persisting to cloud JSON
+      const cleanDoc = {
+        ...doc,
+        scenes: doc.scenes.map((s) => ({
+          ...s,
+          objects: s.objects.map((o) =>
+            o.modelUrl?.startsWith('blob:') ? { ...o, modelUrl: undefined } : o,
+          ),
+        })),
+      };
+      await saveProjectDocument(projectId, projectTitle, cleanDoc);
+      markSaved();
+    } catch (e) {
+      setSaveStatus('error', e instanceof Error ? e.message : 'Save failed');
+    }
+  }, [projectId, projectTitle, doc, setSaveStatus, markSaved]);
+
+  // Debounced cloud autosave (2 seconds after last edit)
+  useEffect(() => {
+    if (!dirty || loading) return;
+    const t = setTimeout(() => {
+      handleSave();
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [dirty, loading, handleSave]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSave();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying(!isPlaying);
+        return;
+      }
+      if (e.key.toLowerCase() === 'w') setTransformMode('translate');
+      else if (e.key.toLowerCase() === 'e') setTransformMode('rotate');
+      else if (e.key.toLowerCase() === 'r') setTransformMode('scale');
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+        deleteObject(selectedId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleSave, undo, redo, setTransformMode, deleteObject, selectedId, isPlaying, setIsPlaying]);
+
+  if (loading) {
+    return (
+      <div className="grid h-screen place-items-center bg-navy-950 text-slate-300">
+        <div className="flex items-center gap-2"><Loader2 className="animate-spin text-accent-soft" /> Loading 3D Studio…</div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="grid h-screen place-items-center bg-navy-950 p-4">
+        <div className="card max-w-md p-6 text-center">
+          <AlertTriangle className="mx-auto text-amber-400" size={32} />
+          <h1 className="mt-3 text-lg font-semibold text-white">Could not open project</h1>
+          <p className="mt-1 text-sm text-slate-400">{loadError}</p>
+          <Link to="/app" className="btn-primary mt-5">Back to Dashboard</Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-navy-950">
+      <EditorToolbar onSave={handleSave} onOpenModal={setModal} />
+
+      <div className="flex min-h-0 flex-1">
+        {!isPreview && <LeftAssetPanel />}
+        <main className="min-w-0 flex-1">
+          <Viewport3D />
+        </main>
+        {!isPreview && <RightInspector />}
+      </div>
+
+      {!isPreview && <BottomTimelineBar />}
+
+      {modal === 'ai' && <AIDirectorModal onClose={() => setModal(null)} />}
+
+      {modal === 'export' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setModal(null)}
+        >
+          <div className="card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-lg font-semibold text-white">Video Export (Milestone 6)</h2>
+            <p className="mt-2 text-sm text-slate-300">
+              In-browser WebM/MP4 video rendering via MediaRecorder and Web Audio API will be integrated in Milestone 6.
+            </p>
+            <div className="mt-5 flex justify-end">
+              <button type="button" className="btn-primary" onClick={() => setModal(null)}>Got it</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

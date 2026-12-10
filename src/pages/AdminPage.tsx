@@ -1,0 +1,315 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Check, Cloud, Copy, Database, Download, KeyRound, ShieldAlert, Trash2, Wifi } from 'lucide-react';
+import { createClient } from '@supabase/supabase-js';
+import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
+import { Logo } from '../components/Logo';
+
+const CF_STORAGE_KEY = 'ces_cf_config';
+const CF_TOKEN_SESSION_KEY = 'ces_cf_api_token_session';
+
+function loadCfConfig() {
+  if (typeof window === 'undefined') {
+    return { accountId: '', project: 'cartoon-explainer-studio', url: 'https://cartoon-explainer-studio.pages.dev', token: '' };
+  }
+  try {
+    const raw = window.localStorage.getItem(CF_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as { accountId?: string; project?: string; url?: string }) : {};
+    const token = window.sessionStorage.getItem(CF_TOKEN_SESSION_KEY) ?? '';
+    return {
+      accountId: parsed.accountId ?? '',
+      project: parsed.project || 'cartoon-explainer-studio',
+      url: parsed.url || 'https://cartoon-explainer-studio.pages.dev',
+      token,
+    };
+  } catch {
+    return { accountId: '', project: 'cartoon-explainer-studio', url: 'https://cartoon-explainer-studio.pages.dev', token: '' };
+  }
+}
+
+export default function AdminPage({ standalone = false }: { standalone?: boolean }) {
+  const [sbConfig, setSbConfig] = useState(() => getSupabaseConfig());
+  const [sbUrl, setSbUrl] = useState(sbConfig.url);
+  const [sbAnon, setSbAnon] = useState(sbConfig.anonKey);
+  const [sbStatus, setSbStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testingSb, setTestingSb] = useState(false);
+
+  const initialCf = loadCfConfig();
+  const [cfAccountId, setCfAccountId] = useState(initialCf.accountId);
+  const [cfApiToken, setCfApiToken] = useState(initialCf.token);
+  const [cfProject, setCfProject] = useState(initialCf.project);
+  const [cfUrl, setCfUrl] = useState(initialCf.url);
+  const [cfStatus, setCfStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testingCf, setTestingCf] = useState(false);
+  const [copied, setCopied] = useState<'env' | 'wrangler' | null>(null);
+
+  const envLocalText = [
+    '# Local environment configuration (gitignored - never commit)',
+    '# Public browser-safe Supabase values:',
+    `VITE_SUPABASE_URL=${sbUrl.trim() || 'https://YOUR-PROJECT.supabase.co'}`,
+    `VITE_SUPABASE_ANON_KEY=${sbAnon.trim() || 'YOUR-ANON-PUBLIC-KEY'}`,
+    '',
+    '# Cloudflare Pages deploy-time credentials (no VITE_ prefix so Vite never bundles them):',
+    `CLOUDFLARE_ACCOUNT_ID=${cfAccountId.trim() || 'YOUR_CLOUDFLARE_ACCOUNT_ID'}`,
+    `CLOUDFLARE_API_TOKEN=${cfApiToken.trim() || 'YOUR_CLOUDFLARE_API_TOKEN'}`,
+    `CLOUDFLARE_PAGES_PROJECT=${cfProject.trim() || 'cartoon-explainer-studio'}`,
+    `# Production URL: ${cfUrl.trim() || 'https://cartoon-explainer-studio.pages.dev'}`,
+    '',
+  ].join('\n');
+
+  const wranglerCmd = `CLOUDFLARE_ACCOUNT_ID="${cfAccountId.trim() || 'YOUR_ACCOUNT_ID'}" CLOUDFLARE_API_TOKEN="${cfApiToken.trim() || 'YOUR_API_TOKEN'}" npx wrangler pages deploy dist --project-name="${cfProject.trim() || 'cartoon-explainer-studio'}"`;
+
+  const testAndSaveSupabase = async () => {
+    const cleanUrl = sbUrl.trim();
+    const cleanKey = sbAnon.trim();
+    if (!cleanUrl.startsWith('https://') || !cleanKey) {
+      setSbStatus({ ok: false, msg: 'Enter a valid https:// Supabase Project URL and anon public key.' });
+      return;
+    }
+    setTestingSb(true);
+    setSbStatus(null);
+    try {
+      const client = createClient(cleanUrl, cleanKey);
+      const { error } = await client.auth.getSession();
+      if (error) throw error;
+      saveSupabaseOverride(cleanUrl, cleanKey);
+      setSbConfig(getSupabaseConfig());
+      setSbStatus({
+        ok: true,
+        msg: 'Connected live! The app is now using these Supabase credentials immediately — no reload required.',
+      });
+    } catch (err) {
+      setSbStatus({ ok: false, msg: err instanceof Error ? err.message : 'Failed to reach Supabase.' });
+    } finally {
+      setTestingSb(false);
+    }
+  };
+
+  const clearOverride = () => {
+    saveSupabaseOverride('', '');
+    setSbUrl('');
+    setSbAnon('');
+    setSbConfig(getSupabaseConfig());
+    setSbStatus({ ok: true, msg: 'Live browser override cleared.' });
+  };
+
+  const saveCloudflareLive = async () => {
+    window.localStorage.setItem(
+      CF_STORAGE_KEY,
+      JSON.stringify({ accountId: cfAccountId.trim(), project: cfProject.trim(), url: cfUrl.trim() }),
+    );
+    if (cfApiToken.trim()) {
+      window.sessionStorage.setItem(CF_TOKEN_SESSION_KEY, cfApiToken.trim());
+    } else {
+      window.sessionStorage.removeItem(CF_TOKEN_SESSION_KEY);
+    }
+
+    if (!cfAccountId.trim() || !cfApiToken.trim()) {
+      setCfStatus({
+        ok: true,
+        msg: 'Cloudflare Pages project settings saved in this browser. Add Account ID & API Token to test or deploy via Wrangler.',
+      });
+      return;
+    }
+
+    setTestingCf(true);
+    setCfStatus(null);
+    try {
+      const res = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfAccountId.trim())}/pages/projects/${encodeURIComponent(cfProject.trim())}`,
+        { headers: { Authorization: `Bearer ${cfApiToken.trim()}` } },
+      );
+      const data = (await res.json()) as { success?: boolean; errors?: { message: string }[]; result?: { subdomain?: string } };
+      if (!res.ok || !data.success) {
+        throw new Error(data.errors?.[0]?.message ?? `Cloudflare API returned HTTP ${res.status}`);
+      }
+      if (data.result?.subdomain) {
+        const liveUrl = `https://${data.result.subdomain}`;
+        setCfUrl(liveUrl);
+        window.localStorage.setItem(
+          CF_STORAGE_KEY,
+          JSON.stringify({ accountId: cfAccountId.trim(), project: cfProject.trim(), url: liveUrl }),
+        );
+      }
+      setCfStatus({ ok: true, msg: `Verified live Cloudflare Pages project "${cfProject.trim()}" and updated deployment config.` });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Request failed';
+      setCfStatus({
+        ok: true,
+        msg: `Saved Cloudflare Pages config locally (token kept in session only). Browser direct API check note: ${msg} (Cloudflare API often blocks browser CORS — use the Wrangler command below to deploy).`,
+      });
+    } finally {
+      setTestingCf(false);
+    }
+  };
+
+  const copyText = async (text: string, which: 'env' | 'wrangler') => {
+    await navigator.clipboard.writeText(text);
+    setCopied(which);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const downloadEnvLocal = () => {
+    const blob = new Blob([envLocalText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '.env.local';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className={standalone ? 'min-h-screen px-4 py-8' : ''}>
+      <div className="mx-auto max-w-4xl space-y-6">
+        {standalone && (
+          <div className="flex items-center justify-between border-b border-white/10 pb-4">
+            <Logo />
+            <div className="flex gap-2">
+              {sbConfig.configured && <Link to="/app" className="btn-primary !py-1.5">Open Studio</Link>}
+              <Link to="/login" className="btn-secondary !py-1.5">Back to Login</Link>
+            </div>
+          </div>
+        )}
+
+        <div>
+          <h1 className="text-2xl font-bold text-white">Admin &amp; Live Credentials</h1>
+          <p className="mt-1 text-sm text-slate-300">
+            Update Supabase &amp; Cloudflare Pages credentials live, or export <code className="text-accent-soft">.env.local</code> for local builds and CI.
+          </p>
+        </div>
+
+        <div className="card border-amber-400/30 p-4 text-sm text-amber-100 flex gap-3">
+          <ShieldAlert size={20} className="mt-0.5 shrink-0 text-amber-300" />
+          <div>
+            <p className="font-semibold">Security Rule for Zero-Budget Browser Apps</p>
+            <p className="mt-1 text-xs text-amber-100/80">
+              Never paste your Supabase <code>service_role</code> key here or anywhere in frontend code. Supabase updates take effect live in your browser immediately. Cloudflare API tokens are stored in <code>sessionStorage</code> only for this tab and never bundled into <code>VITE_*</code>.
+            </p>
+          </div>
+        </div>
+
+        {/* Supabase section */}
+        <section className="card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Database className="text-accent-soft" size={20} />
+              <h2 className="text-lg font-semibold text-white">1. Supabase Credentials (Live + `.env.local`)</h2>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-slate-200">
+              <Wifi size={12} className={sbConfig.configured ? 'text-accent-mint' : 'text-slate-400'} />
+              {sbConfig.configured ? `Live (${sbConfig.source})` : 'Not connected'}
+            </span>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="sb-url">VITE_SUPABASE_URL</label>
+              <input
+                id="sb-url"
+                className="input"
+                placeholder="https://xyzcompany.supabase.co"
+                value={sbUrl}
+                onChange={(e) => setSbUrl(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="sb-anon">VITE_SUPABASE_ANON_KEY (public anon key)</label>
+              <input
+                id="sb-anon"
+                className="input font-mono text-xs"
+                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                value={sbAnon}
+                onChange={(e) => setSbAnon(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {sbStatus && (
+            <p role="status" className={`rounded-xl p-3 text-sm ${sbStatus.ok ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/25' : 'bg-red-500/15 text-red-200 border border-red-400/25'}`}>
+              {sbStatus.msg}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="btn-primary" onClick={testAndSaveSupabase} disabled={testingSb}>
+              <KeyRound size={16} />
+              {testingSb ? 'Connecting…' : 'Save & Connect Live'}
+            </button>
+            {sbConfig.source === 'localStorage' && (
+              <button type="button" className="btn-secondary hover:!bg-red-500/20" onClick={clearOverride}>
+                <Trash2 size={16} /> Clear Browser Override
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* Cloudflare Pages section */}
+        <section className="card p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Cloud className="text-accent-warm" size={20} />
+            <h2 className="text-lg font-semibold text-white">2. Cloudflare Pages Credentials</h2>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="cf-project">CLOUDFLARE_PAGES_PROJECT</label>
+              <input id="cf-project" className="input" value={cfProject} onChange={(e) => setCfProject(e.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="cf-url">Production Pages URL</label>
+              <input id="cf-url" className="input" value={cfUrl} onChange={(e) => setCfUrl(e.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="cf-acc">CLOUDFLARE_ACCOUNT_ID</label>
+              <input id="cf-acc" className="input font-mono text-xs" placeholder="32-character hex account ID" value={cfAccountId} onChange={(e) => setCfAccountId(e.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="cf-tok">CLOUDFLARE_API_TOKEN (Pages:Edit)</label>
+              <input id="cf-tok" type="password" className="input font-mono text-xs" placeholder="Token with Cloudflare Pages Edit" value={cfApiToken} onChange={(e) => setCfApiToken(e.target.value)} />
+            </div>
+          </div>
+
+          {cfStatus && (
+            <p role="status" className="rounded-xl border border-indigo-400/25 bg-indigo-500/15 p-3 text-sm text-indigo-100">
+              {cfStatus.msg}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="btn-primary" onClick={saveCloudflareLive} disabled={testingCf}>
+              <Cloud size={16} /> {testingCf ? 'Checking Cloudflare…' : 'Save & Verify Cloudflare Config'}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-white/15 bg-navy-950/75 p-4">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Live `.env.local`</span>
+              <div className="flex gap-2">
+                <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => copyText(envLocalText, 'env')}>
+                  {copied === 'env' ? <Check size={14} /> : <Copy size={14} />}
+                  {copied === 'env' ? 'Copied' : 'Copy .env.local'}
+                </button>
+                <button type="button" className="btn-primary !px-2.5 !py-1 text-xs" onClick={downloadEnvLocal}>
+                  <Download size={14} /> Download .env.local
+                </button>
+              </div>
+            </div>
+            <pre className="overflow-x-auto text-xs text-slate-300">{envLocalText}</pre>
+          </div>
+
+          <div className="rounded-xl border border-white/15 bg-navy-950/75 p-4">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Cloudflare Pages CLI Deploy Command</span>
+              <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => copyText(wranglerCmd, 'wrangler')}>
+                {copied === 'wrangler' ? <Check size={14} /> : <Copy size={14} />}
+                {copied === 'wrangler' ? 'Copied' : 'Copy Command'}
+              </button>
+            </div>
+            <pre className="overflow-x-auto text-xs text-slate-300">{wranglerCmd}</pre>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,87 @@
+import { supabase } from './supabase';
+
+export type VideoStatus = 'none' | 'rendering' | 'ready' | 'failed';
+
+export interface Project {
+  id: string;
+  title: string;
+  description: string;
+  thumbnail_path: string | null;
+  scene_count: number;
+  video_status: VideoStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+const COLS = 'id,title,description,thumbnail_path,scene_count,video_status,created_at,updated_at';
+
+export async function listProjects(): Promise<Project[]> {
+  const { data, error } = await supabase.from('projects').select(COLS).order('updated_at', { ascending: false });
+  if (error) throw error;
+  return data as Project[];
+}
+
+export async function createProject(userId: string, title: string, description = ''): Promise<Project> {
+  const { data, error } = await supabase
+    .from('projects')
+    .insert({ user_id: userId, title: title.trim() || 'Untitled project', description })
+    .select(COLS).single();
+  if (error) throw error;
+  return data as Project;
+}
+
+export async function updateProject(id: string, patch: Partial<Pick<Project, 'title' | 'description'>>) {
+  const { error } = await supabase.from('projects').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteProject(id: string) {
+  const { error } = await supabase.from('projects').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function duplicateProject(userId: string, id: string): Promise<Project> {
+  const { data: src, error } = await supabase.from('projects').select('*').eq('id', id).single();
+  if (error) throw error;
+  const { data: copy, error: e2 } = await supabase.from('projects').insert({
+    user_id: userId, title: `${src.title} (copy)`.slice(0, 120), description: src.description,
+    document: src.document, schema_version: src.schema_version, scene_count: src.scene_count,
+  }).select(COLS).single();
+  if (e2) throw e2;
+  const { data: scenes } = await supabase.from('project_scenes').select('*').eq('project_id', id);
+  if (scenes?.length) {
+    await supabase.from('project_scenes').insert(scenes.map((s) => ({
+      project_id: copy.id, user_id: userId, position: s.position, name: s.name,
+      schema_version: s.schema_version, config: s.config,
+    })));
+  }
+  return copy as Project;
+}
+
+export async function loadProjectDocument(id: string): Promise<{ id: string; title: string; document: unknown }> {
+  const { data, error } = await supabase
+    .from('projects')
+    .select('id,title,document')
+    .eq('id', id)
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function saveProjectDocument(
+  id: string,
+  title: string,
+  document: { schemaVersion: number; scenes: unknown[] },
+) {
+  const { error } = await supabase
+    .from('projects')
+    .update({
+      title: title.trim() || 'Untitled project',
+      document,
+      schema_version: document.schemaVersion,
+      scene_count: document.scenes.length,
+    })
+    .eq('id', id);
+  if (error) throw error;
+}
+
