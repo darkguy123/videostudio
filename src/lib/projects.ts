@@ -30,7 +30,10 @@ export async function createProject(userId: string, title: string, description =
   return data as Project;
 }
 
-export async function updateProject(id: string, patch: Partial<Pick<Project, 'title' | 'description'>>) {
+export async function updateProject(
+  id: string,
+  patch: Partial<Pick<Project, 'title' | 'description' | 'video_status' | 'thumbnail_path'>>,
+) {
   const { error } = await supabase.from('projects').update(patch).eq('id', id);
   if (error) throw error;
 }
@@ -71,7 +74,7 @@ export async function loadProjectDocument(id: string): Promise<{ id: string; tit
 export async function saveProjectDocument(
   id: string,
   title: string,
-  document: { schemaVersion: number; scenes: unknown[] },
+  document: { schemaVersion: number; activeSceneId?: string; settings?: unknown; characters?: unknown[]; scenes: unknown[] },
 ) {
   const { error } = await supabase
     .from('projects')

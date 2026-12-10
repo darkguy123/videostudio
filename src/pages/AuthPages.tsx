@@ -72,6 +72,7 @@ export function LoginPage() {
       </form>
       <div className="mt-5 flex justify-between text-sm text-slate-400">
         <Link to="/forgot-password" className="hover:text-white">Forgot password?</Link>
+        <Link to="/admin" className="hover:text-white">Admin</Link>
         <Link to="/register" className="hover:text-white">Create account</Link>
       </div>
     </Shell>

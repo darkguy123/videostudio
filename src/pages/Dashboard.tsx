@@ -1,25 +1,38 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, FolderOpen, Film, User, Building2, Boxes, LayoutTemplate, Settings, LogOut,
+  LayoutDashboard, FolderOpen, Film, User, Boxes, LayoutTemplate, Settings, LogOut,
   Plus, Loader2, Copy, Trash2, Pencil, Clapperboard, AlertTriangle, Check, ShieldCheck,
+  Layers, Activity, Mic, Music, Video, Download, History,
 } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../lib/auth';
+import { useEditorStore } from '../lib/editorStore';
 import { supabase } from '../lib/supabase';
 import {
-  createProject, deleteProject, duplicateProject, listProjects, updateProject, type Project,
+  createProject, deleteProject, duplicateProject, listProjects, saveProjectDocument, updateProject, type Project,
 } from '../lib/projects';
+import {
+  getAllProjectFoldersLocal, listProjectVersions, setProjectFolderLocal, type ProjectVersionEntry,
+} from '../lib/studioDb';
+import { deleteAaPanelFile, listUserExportedMedia, type AaPanelFileEntry } from '../lib/aapanelStorage';
+import { generateStoryboardFromScript, storyboardToScenes } from '../lib/aiDirector';
+import { generateMouthFrames } from '../lib/voiceAndLipSync';
 
 const nav = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/app/projects', label: 'Projects', icon: FolderOpen },
-  { to: '/app/videos', label: 'My Videos', icon: Film },
-  { to: '/app/characters', label: 'My Characters', icon: User },
-  { to: '/app/environments', label: 'My Environments', icon: Building2 },
-  { to: '/app/assets', label: 'My Assets', icon: Boxes },
+  { to: '/app/projects', label: 'My Projects', icon: FolderOpen },
+  { to: '/app/characters', label: 'Character Studio', icon: User },
+  { to: '/app/assets', label: 'Asset Library', icon: Boxes },
+  { to: '/app/scenes', label: 'Scene Manager', icon: Layers },
+  { to: '/app/animations', label: 'Animation Studio', icon: Activity },
+  { to: '/app/voice', label: 'Voice Studio', icon: Mic },
+  { to: '/app/sound', label: 'Sound Studio', icon: Music },
+  { to: '/app/editor', label: 'Video Editor', icon: Video },
+  { to: '/app/export', label: 'Export Manager', icon: Download },
   { to: '/app/templates', label: 'Templates', icon: LayoutTemplate },
-  { to: '/app/settings', label: 'Account Settings', icon: Settings },
+  { to: '/app/videos', label: 'My Videos', icon: Film },
+  { to: '/app/settings', label: 'Settings', icon: Settings },
   { to: '/app/admin', label: 'Admin & Env', icon: ShieldCheck },
 ];
 
@@ -79,10 +92,11 @@ function useProjects() {
   return { projects, error, reload };
 }
 
-function ProjectCard({ p, onChanged }: { p: Project; onChanged: () => void }) {
+function ProjectCard({ p, folder, onFolderChange, onChanged }: { p: Project; folder?: string; onFolderChange?: (folder: string) => void; onChanged: () => void }) {
   const { user } = useAuth();
-  const [modal, setModal] = useState<'rename' | 'delete' | null>(null);
+  const [modal, setModal] = useState<'rename' | 'delete' | 'versions' | null>(null);
   const [title, setTitle] = useState(p.title);
+  const [versions, setVersions] = useState<ProjectVersionEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const run = async (fn: () => Promise<unknown>) => {
@@ -90,10 +104,18 @@ function ProjectCard({ p, onChanged }: { p: Project; onChanged: () => void }) {
     try { await fn(); setModal(null); onChanged(); } catch (e) { setErr(e instanceof Error ? e.message : 'Failed'); }
     finally { setBusy(false); }
   };
+  const openVersions = async () => {
+    setVersions(await listProjectVersions(p.id));
+    setModal('versions');
+  };
   return (
     <div className="card overflow-hidden">
-      <Link to={`/app/project/${p.id}`} className="grid aspect-video place-items-center bg-gradient-to-br from-navy-700 to-navy-900 text-slate-500" aria-label={`Open ${p.title}`}>
-        <Clapperboard />
+      <Link to={`/app/project/${p.id}`} className="grid aspect-video place-items-center overflow-hidden bg-gradient-to-br from-navy-700 to-navy-900 text-slate-500" aria-label={`Open ${p.title}`}>
+        {p.thumbnail_path?.startsWith('http') ? (
+          <img src={p.thumbnail_path} alt={p.title} className="h-full w-full object-cover" />
+        ) : (
+          <Clapperboard />
+        )}
       </Link>
       <div className="p-4">
         <div className="flex items-start justify-between gap-2">
@@ -107,13 +129,55 @@ function ProjectCard({ p, onChanged }: { p: Project; onChanged: () => void }) {
           <dt>Modified</dt><dd className="text-right text-slate-300">{new Date(p.updated_at).toLocaleString()}</dd>
         </dl>
         {err && !modal && <p role="alert" className="mt-2 text-xs text-red-300">{err}</p>}
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex gap-1.5">
           <Link to={`/app/project/${p.id}`} className="btn-primary flex-1 !py-1.5">Open</Link>
-          <button title="Rename" aria-label="Rename" className="btn-secondary !px-2.5 !py-1.5" onClick={() => { setTitle(p.title); setModal('rename'); }}><Pencil size={14} /></button>
-          <button title="Duplicate" aria-label="Duplicate" disabled={busy} className="btn-secondary !px-2.5 !py-1.5" onClick={() => run(() => duplicateProject(user!.id, p.id))}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Copy size={14} />}</button>
-          <button title="Delete" aria-label="Delete" className="btn-secondary !px-2.5 !py-1.5 hover:!bg-red-500/20" onClick={() => setModal('delete')}><Trash2 size={14} /></button>
+          <button title="Rename" aria-label="Rename" className="btn-secondary !px-2 !py-1.5" onClick={() => { setTitle(p.title); setModal('rename'); }}><Pencil size={14} /></button>
+          <button title="Version History" aria-label="Version History" className="btn-secondary !px-2 !py-1.5" onClick={openVersions}><History size={14} /></button>
+          <button title="Duplicate" aria-label="Duplicate" disabled={busy} className="btn-secondary !px-2 !py-1.5" onClick={() => run(() => duplicateProject(user!.id, p.id))}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Copy size={14} />}</button>
+          <button title="Delete" aria-label="Delete" className="btn-secondary !px-2 !py-1.5 hover:!bg-red-500/20" onClick={() => setModal('delete')}><Trash2 size={14} /></button>
         </div>
+        {onFolderChange && (
+          <div className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-400">
+            <span>Folder:</span>
+            <input
+              type="text"
+              placeholder="Unfiled"
+              defaultValue={folder ?? ''}
+              onBlur={(e) => onFolderChange(e.target.value.trim())}
+              className="w-full rounded border border-white/10 bg-navy-900 px-2 py-0.5 text-slate-200 focus:border-accent focus:outline-none"
+            />
+          </div>
+        )}
       </div>
+      {modal === 'versions' && (
+        <Modal title="Version History" onClose={() => setModal(null)}>
+          {versions.length === 0 ? (
+            <p className="text-sm text-slate-400">No local snapshots saved yet. Save the project in the editor to record snapshots.</p>
+          ) : (
+            <ul className="max-h-60 space-y-2 overflow-y-auto">
+              {versions.map((v) => (
+                <li key={v.id} className="flex items-center justify-between rounded-lg border border-white/10 bg-navy-900 p-2.5 text-xs">
+                  <div>
+                    <p className="font-medium text-white">{v.title}</p>
+                    <p className="text-slate-400">{new Date(v.savedAt).toLocaleString()} · {v.doc.scenes.length} scene(s)</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => run(() => saveProjectDocument(p.id, v.title, v.doc))}
+                    className="btn-primary !px-2.5 !py-1 text-xs"
+                  >
+                    Restore
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-4 flex justify-end">
+            <button type="button" className="btn-secondary" onClick={() => setModal(null)}>Close</button>
+          </div>
+        </Modal>
+      )}
       {modal === 'rename' && (
         <Modal title="Rename project" onClose={() => setModal(null)}>
           <form onSubmit={(e) => { e.preventDefault(); run(() => updateProject(p.id, { title: title.trim() || p.title })); }}>
@@ -199,26 +263,121 @@ export function DashboardHome() {
 
 export function ProjectsPage() {
   const { projects, error, reload } = useProjects();
+  const [folders, setFolders] = useState<Record<string, string>>({});
+  const [activeFolder, setActiveFolder] = useState<string>('All');
+
+  useEffect(() => {
+    getAllProjectFoldersLocal().then(setFolders);
+  }, [projects]);
+
+  const folderNames = ['All', ...Array.from(new Set(Object.values(folders).filter(Boolean)))];
+  const visible = (projects ?? []).filter((p) => activeFolder === 'All' || (folders[p.id] || '') === activeFolder);
+
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="mb-6 flex items-center justify-between"><h1 className="text-2xl font-bold text-white">Projects</h1><NewProjectButton onCreated={reload} /></div>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-white">My Projects</h1>
+        <NewProjectButton onCreated={reload} />
+      </div>
+      {folderNames.length > 1 && (
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          {folderNames.map((fn) => (
+            <button
+              key={fn}
+              type="button"
+              onClick={() => setActiveFolder(fn)}
+              className={`rounded-lg px-3 py-1 text-xs ${activeFolder === fn ? 'bg-accent text-white' : 'bg-white/5 text-slate-300'}`}
+            >
+              {fn}
+            </button>
+          ))}
+        </div>
+      )}
       {error && <ErrorBox msg={error} />}
       {!projects ? <Loader2 className="animate-spin text-accent-soft" /> :
-        projects.length === 0 && !error ? <Empty icon={FolderOpen} title="No projects yet" text="Create your first project to get started." /> :
-        <Grid projects={projects} reload={reload} />}
+        visible.length === 0 && !error ? <Empty icon={FolderOpen} title="No projects yet" text="Create your first project to get started." /> :
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {visible.map((p) => (
+            <ProjectCard
+              key={p.id}
+              p={p}
+              folder={folders[p.id]}
+              onFolderChange={async (f) => {
+                await setProjectFolderLocal(p.id, f);
+                setFolders(await getAllProjectFoldersLocal());
+              }}
+              onChanged={reload}
+            />
+          ))}
+        </div>}
     </div>
   );
 }
 
 export function VideosPage() {
+  const { user } = useAuth();
   const { projects, error } = useProjects();
+  const [exportedFiles, setExportedFiles] = useState<AaPanelFileEntry[]>([]);
   const ready = projects?.filter((p) => p.video_status === 'ready') ?? [];
+
+  const reloadExports = () => {
+    if (!user) return;
+    listUserExportedMedia(user.id).then(setExportedFiles).catch(() => {});
+  };
+
+  useEffect(() => {
+    reloadExports();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
   return (
-    <div className="mx-auto max-w-6xl"><h1 className="mb-6 text-2xl font-bold text-white">My Videos</h1>
+    <div className="mx-auto max-w-6xl space-y-6">
+      <h1 className="text-2xl font-bold text-white">My Videos &amp; Exported Media</h1>
       {error && <ErrorBox msg={error} />}
-      {!projects ? <Loader2 className="animate-spin text-accent-soft" /> : ready.length === 0
-        ? <Empty icon={Film} title="No exported videos yet" text="Video export is planned for Milestone 6. Finished videos will be listed here." />
-        : <ul className="space-y-2">{ready.map((p) => <li key={p.id} className="card p-4 text-white">{p.title}</li>)}</ul>}
+
+      {exportedFiles.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-accent-soft">
+            Saved in /exported/{user?.id}
+          </h2>
+          <ul className="space-y-2">
+            {exportedFiles.map((f) => (
+              <li key={f.path} className="card flex flex-wrap items-center justify-between gap-2 p-4 text-white">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{f.name}</p>
+                  <p className="text-xs text-slate-400">
+                    /{f.path} · {(f.size / (1024 * 1024)).toFixed(2)} MB
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <a href={`${f.url}?download=1`} download={f.name} className="btn-primary !py-1 text-xs">
+                    <Download size={14} /> Download
+                  </a>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deleteAaPanelFile(f.path);
+                      reloadExports();
+                    }}
+                    className="btn-secondary !py-1 text-xs hover:!bg-red-500/20"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {!projects ? <Loader2 className="animate-spin text-accent-soft" /> : ready.length === 0 && exportedFiles.length === 0
+        ? <Empty icon={Film} title="No exported videos yet" text="Open any project in the 3D Editor and click Export to render WebM/MP4 video in your browser." />
+        : ready.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Rendered Projects</h2>
+            <ul className="space-y-2">{ready.map((p) => <li key={p.id} className="card flex items-center justify-between p-4 text-white"><span>{p.title}</span><Link to={`/app/project/${p.id}`} className="btn-secondary !py-1 text-xs">Open Editor</Link></li>)}</ul>
+          </section>
+        )}
     </div>
   );
 }
@@ -240,10 +399,102 @@ export function LibraryPage({ table, title, icon, note }: { table: 'characters' 
   );
 }
 
+const STARTER_TEMPLATES = [
+  {
+    title: 'Hospital Consultation (Sample Acceptance Video)',
+    description: 'Complete 2-scene hospital story: Male Doctor in medical uniform, Female Patient, talking & reaction animations, phoneme lip-sync, and subtitles.',
+    script: `Scene 1: Hospital\nDoctor: Hello Amara! Welcome to the clinic. Your test results look great today.\nPatient: Thank you Doctor! That is wonderful news.\n\nScene 2: Hospital\nDoctor: Remember to rest well and stay hydrated this week.`,
+  },
+  {
+    title: 'Corporate Office Explainer',
+    description: 'Two colleagues present a product update in a modern office with establishing and close-up shots.',
+    script: `Scene 1: Modern Office\nCorporate: Welcome to our quarterly product update!\nOffice: Let us walk you through the three biggest improvements.\n\nScene 2: Modern Office\nCorporate: Everything runs right in the browser with zero setup.`,
+  },
+  {
+    title: 'Classroom Lesson',
+    description: 'A teacher explains a core concept to a student in a bright classroom.',
+    script: `Scene 1: School Classroom\nTeacher: Today we are learning how 3D animation keyframes work.\nStudent: That looks awesome! Can we animate the camera too?`,
+  },
+  {
+    title: 'Street Pitch',
+    description: 'An energetic outdoor pitch on a city street with dynamic camera movement.',
+    script: `Scene 1: City Street\nMale: Imagine turning any script into a 3D cartoon in minutes.\nFemale: Let us build the first scene together right now.`,
+  },
+  {
+    title: 'Clinic Walkthrough',
+    description: 'A friendly medical presenter greets a visitor in a hospital setting.',
+    script: `Scene 1: Hospital\nMedical: Welcome! Here is how our new check-in workflow saves time.\nCustomer: That is super clear and easy to follow.`,
+  },
+];
+
 export function TemplatesPage() {
+  const { user } = useAuth();
+  const go = useNavigate();
+  const [creating, setCreating] = useState<string | null>(null);
+  const [err, setErr] = useState<string>();
+
+  const useTemplate = async (tpl: (typeof STARTER_TEMPLATES)[number]) => {
+    if (!user) return;
+    setCreating(tpl.title);
+    setErr(undefined);
+    try {
+      const proj = await createProject(user.id, tpl.title, tpl.description);
+      const storyboard = generateStoryboardFromScript(tpl.script);
+      const scenes = storyboardToScenes(storyboard).map((sc) => ({
+        ...sc,
+        dialogueLines: (sc.dialogueLines ?? []).map((dl) => ({
+          ...dl,
+          mouthFrames: generateMouthFrames(dl.text, dl.duration),
+        })),
+        subtitles: (sc.dialogueLines ?? []).map((dl) => ({
+          id: crypto.randomUUID(),
+          text: `${dl.speaker}: ${dl.text}`,
+          startTime: dl.startTime,
+          endTime: dl.startTime + dl.duration,
+        })),
+      }));
+      await saveProjectDocument(proj.id, proj.title, {
+        schemaVersion: 2,
+        activeSceneId: scenes[0].id,
+        settings: { resolution: '1080p', aspectRatio: '16:9', fps: 30, quality: 'high' },
+        scenes,
+      });
+      go(`/app/project/${proj.id}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to create project from template');
+      setCreating(null);
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-6xl"><h1 className="mb-6 text-2xl font-bold text-white">Templates</h1>
-      <Empty icon={LayoutTemplate} title="Templates are coming" text="Scene templates arrive together with the AI Director (Milestone 4). For now, start from a blank project." action={<NewProjectButton />} />
+    <div className="mx-auto max-w-6xl">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Starter Templates</h1>
+          <p className="mt-1 text-sm text-slate-400">Pick a template to create a pre-populated 3D explainer project.</p>
+        </div>
+        <NewProjectButton />
+      </div>
+      {err && <ErrorBox msg={err} />}
+      <div className="grid gap-5 sm:grid-cols-2">
+        {STARTER_TEMPLATES.map((tpl) => (
+          <div key={tpl.title} className="card flex flex-col justify-between p-5">
+            <div>
+              <h2 className="text-lg font-semibold text-white">{tpl.title}</h2>
+              <p className="mt-1 text-sm text-slate-400">{tpl.description}</p>
+            </div>
+            <button
+              type="button"
+              disabled={creating !== null}
+              onClick={() => useTemplate(tpl)}
+              className="btn-primary mt-4 w-full"
+            >
+              {creating === tpl.title ? <Loader2 size={16} className="animate-spin" /> : <LayoutTemplate size={16} />}
+              Use Template
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

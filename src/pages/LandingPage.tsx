@@ -9,13 +9,13 @@ import { useAuth } from '../lib/auth';
 const HeroScene = lazy(() => import('../components/HeroScene'));
 
 const features = [
-  { icon: Wand2, title: 'AI Script-to-Scene', status: 'Milestone 4', text: 'A free, deterministic, template-based director that splits a script into scenes, characters, actions and camera shots. It is keyword-driven, not unrestricted AI – and every result is editable.' },
-  { icon: User, title: '3D Character Studio', status: 'Milestone 2–3', text: 'Cartoon characters plus GLB/GLTF import. Skeletal animation is offered only for characters that are actually rigged.' },
-  { icon: Building2, title: 'Environment Builder', status: 'Milestone 2', text: 'Drag-and-drop offices, houses, streets and more, with procedural fallbacks built from basic shapes.' },
-  { icon: Clapperboard, title: 'Cinematic Camera', status: 'Milestone 3', text: 'Dolly, pan, orbit, crane, follow and shot presets with keyframes.' },
-  { icon: Timer, title: 'Animation Timeline', status: 'Milestone 3', text: 'Scene, character, camera, object, audio and dialogue tracks with keyframes.' },
-  { icon: Mic, title: 'AI Voice & Dialogue', status: 'Milestone 5', text: 'Browser text-to-speech (Web Speech API) with an editable approximate lip-sync. Available voices depend on your browser.' },
-  { icon: Film, title: 'Video Export', status: 'Milestone 6', text: 'Rendered in your browser to WebM, or MP4 where your browser supports it. No uploads, no cloud rendering.' },
+  { icon: Wand2, title: 'AI Script-to-Scene', status: 'Live', text: 'A free, deterministic, template-based director that splits a script into scenes, characters, actions and camera shots. It is keyword-driven, not unrestricted AI – and every result is editable.' },
+  { icon: User, title: '3D Character Studio', status: 'Live', text: 'Cartoon characters plus GLB/GLTF import. Skeletal animation is offered only for characters that are actually rigged.' },
+  { icon: Building2, title: 'Environment Builder', status: 'Live', text: 'Drag-and-drop offices, houses, streets and more, with procedural fallbacks built from basic shapes.' },
+  { icon: Clapperboard, title: 'Cinematic Camera', status: 'Live', text: 'Dolly, pan, orbit, crane, follow and shot presets with keyframes.' },
+  { icon: Timer, title: 'Animation Timeline', status: 'Live', text: 'Scene, character, camera, object, audio and dialogue tracks with keyframes.' },
+  { icon: Mic, title: 'AI Voice & Dialogue', status: 'Live', text: 'Browser text-to-speech (Web Speech API) with an editable approximate lip-sync. Available voices depend on your browser.' },
+  { icon: Film, title: 'Video Export', status: 'Live', text: 'Rendered in your browser to WebM, or MP4 where your browser supports it. No uploads, no cloud rendering.' },
 ];
 
 const steps = ['Write your script', 'Build your scenes', 'Animate your characters', 'Add voice-over', 'Export your video'];
@@ -25,7 +25,7 @@ const faqs = [
   ['Do I need to install anything?', 'No. Everything runs in your browser, including 3D rendering and video export.'],
   ['Is the AI Director a real language model?', 'No. It is a deterministic, template-based engine that recognises supported keywords. It is not unrestricted natural-language AI, and you can edit everything manually.'],
   ['Which browsers are supported?', 'Recent Chrome, Edge, Safari and Firefox. MP4 export and some voices depend on browser support; WebM is the fallback.'],
-  ['What is working today?', 'This is Milestone 1: accounts, dashboard and cloud project management. The 3D editor, timeline, AI Director, voice and export are being built in later milestones and are marked as such.'],
+  ['What is working today?', 'Accounts, cloud projects, 3D Studio, multi-track keyframe timeline, template-based AI Director, Web Speech TTS with editable lip-sync, and in-browser WebM/MP4 video export are all live.'],
 ];
 
 export default function LandingPage() {
@@ -87,7 +87,7 @@ export default function LandingPage() {
             <div key={title} className="card p-6">
               <div className="flex items-center justify-between">
                 <Icon className="text-accent-soft" />
-                <span className="rounded bg-white/5 px-2 py-0.5 text-xs text-slate-400">Planned · {status}</span>
+                <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">{status}</span>
               </div>
               <h3 className="mt-4 font-semibold text-white">{title}</h3>
               <p className="mt-2 text-sm text-slate-400">{text}</p>
@@ -154,7 +154,7 @@ export default function LandingPage() {
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 text-sm text-slate-400 md:flex-row">
           <Logo />
           <ul className="flex flex-wrap justify-center gap-5">
-            {[['About', '/about'], ['Documentation', '/docs'], ['Privacy Policy', '/privacy'], ['Terms of Service', '/terms'], ['Contact', '/contact']].map(([l, h]) => (
+            {[['About', '/about'], ['Documentation', '/docs'], ['Privacy Policy', '/privacy'], ['Terms of Service', '/terms'], ['Contact', '/contact'], ['Admin', '/admin']].map(([l, h]) => (
               <li key={l}><Link to={h} className="hover:text-white">{l}</Link></li>
             ))}
           </ul>

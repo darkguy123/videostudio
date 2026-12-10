@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Camera, Copy, Plus, Trash2 } from 'lucide-react';
+import { Camera, Copy, Mic, Plus, Sliders, Trash2 } from 'lucide-react';
 import { useEditorStore } from '../../lib/editorStore';
 import { CAMERA_PRESETS, computePresetCamera } from '../../lib/animation';
 import type { CameraShotPreset, EasingKind, LightingPreset, ProceduralPose, Vec3 } from '../../lib/editorTypes';
+import { VoiceAudioPanel } from './VoiceAudioPanel';
 
 function Vec3Inputs({
   label,
@@ -51,6 +52,7 @@ export function RightInspector() {
     addClipSegment, updateClipSegment, deleteClipSegment,
   } = useEditorStore();
 
+  const [tab, setTab] = useState<'inspector' | 'voice'>('inspector');
   const [easing, setEasing] = useState<EasingKind>('easeInOut');
   const [camPreset, setCamPreset] = useState<CameraShotPreset>('establishing');
 
@@ -73,7 +75,26 @@ export function RightInspector() {
 
   return (
     <aside className="glass-bar flex h-full w-72 shrink-0 flex-col overflow-y-auto border-l border-white/15 p-4 space-y-5">
-      {selected ? (
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-navy-950/60 p-1">
+        <button
+          type="button"
+          onClick={() => setTab('inspector')}
+          className={`flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium ${tab === 'inspector' ? 'bg-accent text-white' : 'text-slate-400 hover:text-white'}`}
+        >
+          <Sliders size={12} /> Inspector
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('voice')}
+          className={`flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium ${tab === 'voice' ? 'bg-accent text-white' : 'text-slate-400 hover:text-white'}`}
+        >
+          <Mic size={12} /> Voice &amp; Audio
+        </button>
+      </div>
+
+      {tab === 'voice' ? (
+        <VoiceAudioPanel />
+      ) : selected ? (
         <>
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">Object Properties</h2>

@@ -2,16 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEditorStore } from '../lib/editorStore';
-import { loadProjectDocument, saveProjectDocument } from '../lib/projects';
+import { loadProjectDocument, saveProjectDocument, updateProject } from '../lib/projects';
+import { saveProjectVersion } from '../lib/studioDb';
+import { getAaPanelConfig, uploadFileToAaPanel } from '../lib/aapanelStorage';
+import { useAuth } from '../lib/auth';
 import { EditorToolbar } from '../components/editor/EditorToolbar';
 import { LeftAssetPanel } from '../components/editor/LeftAssetPanel';
 import { Viewport3D } from '../components/editor/Viewport3D';
 import { RightInspector } from '../components/editor/RightInspector';
 import { BottomTimelineBar } from '../components/editor/BottomTimelineBar';
 import { AIDirectorModal } from '../components/editor/AIDirectorModal';
+import { ExportModal } from '../components/editor/ExportModal';
 
 export default function EditorPage() {
   const { id } = useParams();
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [modal, setModal] = useState<'ai' | 'export' | null>(null);
@@ -57,6 +62,19 @@ export default function EditorPage() {
         })),
       };
       await saveProjectDocument(projectId, projectTitle, cleanDoc);
+      saveProjectVersion(projectId, projectTitle, cleanDoc).catch(() => {});
+      if (getAaPanelConfig().configured) {
+        const canvas = document.querySelector('canvas');
+        if (canvas && typeof canvas.toBlob === 'function') {
+          canvas.toBlob(async (blob) => {
+            if (!blob) return;
+            const res = await uploadFileToAaPanel(blob, 'thumbnails', user?.id ?? 'anonymous', `${projectId}.webp`);
+            if (res.storedOn === 'aapanel') {
+              updateProject(projectId, { thumbnail_path: res.url }).catch(() => {});
+            }
+          }, 'image/webp', 0.7);
+        }
+      }
       markSaved();
     } catch (e) {
       setSaveStatus('error', e instanceof Error ? e.message : 'Save failed');
@@ -142,24 +160,7 @@ export default function EditorPage() {
 
       {modal === 'ai' && <AIDirectorModal onClose={() => setModal(null)} />}
 
-      {modal === 'export' && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setModal(null)}
-        >
-          <div className="card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold text-white">Video Export (Milestone 6)</h2>
-            <p className="mt-2 text-sm text-slate-300">
-              In-browser WebM/MP4 video rendering via MediaRecorder and Web Audio API will be integrated in Milestone 6.
-            </p>
-            <div className="mt-5 flex justify-end">
-              <button type="button" className="btn-primary" onClick={() => setModal(null)}>Got it</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {modal === 'export' && <ExportModal onClose={() => setModal(null)} />}
     </div>
   );
 }

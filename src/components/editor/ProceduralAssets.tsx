@@ -1,75 +1,199 @@
-import type { CharacterPreset, EnvironmentPreset, PropPreset, SceneObject } from '../../lib/editorTypes';
+import type { CharacterPreset, DialogueLine, EnvironmentPreset, PropPreset, SceneObject } from '../../lib/editorTypes';
+import { getCharacterMouthAtTime } from '../../lib/voiceAndLipSync';
 
-export function ProceduralCharacter({ obj, currentTime = 0 }: { obj: SceneObject; currentTime?: number }) {
+export function ProceduralCharacter({
+  obj,
+  currentTime = 0,
+  dialogueLines,
+}: {
+  obj: SceneObject;
+  currentTime?: number;
+  dialogueLines?: DialogueLine[];
+}) {
+  const cfg = obj.characterConfig;
   const preset = (obj.preset ?? 'male') as CharacterPreset;
-  const skin = obj.secondaryColor ?? '#fcd5b0';
-  const outfit = obj.color;
+  const skin = cfg?.skinTone ?? obj.secondaryColor ?? '#fcd5b0';
+  const outfit = cfg?.outfitColor ?? obj.color;
   const isChild = preset === 'child' || preset === 'student';
-  const bodyScale = isChild ? 0.78 : 1;
-  const hairColor = preset === 'older' ? '#cbd5e1' : preset === 'female' ? '#7c2d12' : '#292524';
-  const pantsColor = preset === 'medical' ? '#e2e8f0' : preset === 'corporate' ? '#0f172a' : '#1e293b';
+  const heightScale = cfg ? cfg.height : isChild ? 0.78 : 1;
+  const buildScale = cfg ? cfg.build : 1;
+  const headScale = cfg ? cfg.headScale : 1;
+  const hairColor = cfg?.hairColor ?? (preset === 'older' ? '#cbd5e1' : preset === 'female' ? '#7c2d12' : '#292524');
+  const outfitStyle = cfg?.outfitStyle ?? (preset === 'medical' ? 'medical' : preset === 'corporate' ? 'business' : 'casual');
+  const pantsColor = cfg?.secondaryColor ?? (outfitStyle === 'medical' ? '#e2e8f0' : outfitStyle === 'business' ? '#0f172a' : '#1e293b');
+  const shoeColor = cfg?.shoeColor ?? '#0f172a';
+  const hairStyle = cfg?.hairStyle ?? (preset === 'female' ? 'long' : 'short');
+  const facialHair = cfg?.facialHair ?? 'none';
+  const accessory = cfg?.accessory ?? (preset === 'teacher' || preset === 'older' ? 'glasses' : preset === 'corporate' ? 'tie' : preset === 'medical' ? 'stethoscope' : 'none');
+  const expression = obj.expression ?? cfg?.expression ?? 'neutral';
 
   const pose = obj.proceduralPose ?? 'none';
   const bobY =
-    pose === 'walk_bob' ? Math.abs(Math.sin(currentTime * 6)) * 0.08 :
-    pose === 'talk_bounce' ? Math.abs(Math.sin(currentTime * 8)) * 0.04 :
-    pose === 'idle' ? Math.sin(currentTime * 2) * 0.02 : 0;
-  const rightArmZ = pose === 'wave' ? 2.1 + Math.sin(currentTime * 6) * 0.35 : -0.18;
+    pose === 'walk_bob' || pose === 'walking' ? Math.abs(Math.sin(currentTime * 6)) * 0.08 :
+    pose === 'running' ? Math.abs(Math.sin(currentTime * 11)) * 0.14 :
+    pose === 'jumping' ? Math.abs(Math.sin(currentTime * 4.5)) * 0.55 :
+    pose === 'dancing' ? Math.abs(Math.sin(currentTime * 7)) * 0.12 :
+    pose === 'laughing' ? Math.abs(Math.sin(currentTime * 12)) * 0.05 :
+    pose === 'sitting' ? -0.32 :
+    pose === 'falling' ? -0.55 :
+    pose === 'talk_bounce' || pose === 'talking' ? Math.abs(Math.sin(currentTime * 8)) * 0.04 :
+    pose === 'idle' || pose === 'standing' ? Math.sin(currentTime * 2) * 0.02 : 0;
+
+  const bodyRotX =
+    pose === 'falling' ? 1.25 :
+    pose === 'getting_up' ? Math.max(0, 1.1 - (currentTime % 2) * 0.6) :
+    pose === 'crying' ? 0.22 :
+    pose === 'running' ? 0.18 : 0;
+
+  const leftArmZ =
+    pose === 'dancing' ? 1.2 + Math.sin(currentTime * 7) * 0.6 :
+    pose === 'fighting' ? 1.1 + Math.sin(currentTime * 10) * 0.4 :
+    pose === 'thinking' ? 0.95 :
+    pose === 'walking' || pose === 'running' ? Math.sin(currentTime * 6) * 0.45 :
+    0.18;
+
+  const rightArmZ =
+    pose === 'wave' || pose === 'waving' ? 2.1 + Math.sin(currentTime * 6) * 0.35 :
+    pose === 'pointing' ? 1.45 :
+    pose === 'dancing' ? -1.2 - Math.sin(currentTime * 7) * 0.6 :
+    pose === 'fighting' ? -1.3 + Math.cos(currentTime * 10) * 0.5 :
+    pose === 'talking' ? -0.45 + Math.sin(currentTime * 6) * 0.2 :
+    pose === 'walking' || pose === 'running' ? -Math.sin(currentTime * 6) * 0.45 :
+    -0.18;
+
+  // Subtle periodic blink every ~3.5 seconds
+  const blinkCycle = currentTime % 3.5;
+  const eyeScaleY = blinkCycle > 3.35 ? 0.15 : expression === 'happy' || pose === 'laughing' ? 0.6 : 1;
+
+  const mouth = getCharacterMouthAtTime(dialogueLines, obj.id, obj.name, currentTime);
+  const mouthWidth =
+    mouth.shape === 'wide' || mouth.shape === 'A_E' || mouth.shape === 'smile' || expression === 'happy'
+      ? 0.13
+      : mouth.shape === 'round' || mouth.shape === 'O' || mouth.shape === 'U' || expression === 'surprised'
+        ? 0.065
+        : 0.095;
+  const mouthHeight = mouth.speaking
+    ? Math.max(0.02, mouth.openness * 0.085)
+    : expression === 'surprised'
+      ? 0.06
+      : expression === 'happy' || pose === 'laughing'
+        ? 0.03
+        : 0.015;
 
   return (
-    <group position={[0, bobY, 0]} scale={[bodyScale, bodyScale, bodyScale]}>
+    <group position={[0, bobY, 0]} rotation={[bodyRotX, 0, 0]} scale={[buildScale, heightScale, buildScale]}>
       {/* Head */}
-      <mesh position={[0, 1.55, 0]} castShadow receiveShadow>
-        <sphereGeometry args={[0.32, 24, 24]} />
-        <meshStandardMaterial color={skin} roughness={obj.roughness} metalness={obj.metalness} />
-      </mesh>
-      {/* Hair / Cap */}
-      <mesh position={[0, 1.72, -0.02]} castShadow>
-        <sphereGeometry args={[0.33, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55]} />
-        <meshStandardMaterial color={hairColor} roughness={0.8} />
-      </mesh>
-      {preset === 'female' && (
-        <mesh position={[0, 1.5, -0.24]} castShadow>
-          <sphereGeometry args={[0.18, 16, 16]} />
-          <meshStandardMaterial color={hairColor} roughness={0.8} />
+      <group position={[0, 1.55, 0]} scale={[headScale, headScale, headScale]}>
+        <mesh castShadow receiveShadow>
+          <sphereGeometry args={[0.32, 24, 24]} />
+          <meshStandardMaterial color={skin} roughness={obj.roughness} metalness={obj.metalness} />
         </mesh>
-      )}
-      {/* Eyes */}
-      <mesh position={[-0.1, 1.58, 0.28]}>
-        <sphereGeometry args={[0.04, 12, 12]} />
-        <meshStandardMaterial color="#0f172a" />
-      </mesh>
-      <mesh position={[0.1, 1.58, 0.28]}>
-        <sphereGeometry args={[0.04, 12, 12]} />
-        <meshStandardMaterial color="#0f172a" />
-      </mesh>
-      {/* Glasses for teacher / older */}
-      {(preset === 'teacher' || preset === 'older') && (
-        <mesh position={[0, 1.58, 0.3]}>
-          <boxGeometry args={[0.34, 0.06, 0.02]} />
-          <meshStandardMaterial color="#475569" metalness={0.5} roughness={0.3} />
+
+        {/* Hairstyles */}
+        {hairStyle !== 'bald' && (
+          <mesh position={[0, 0.17, -0.02]} castShadow>
+            <sphereGeometry args={[hairStyle === 'afro' ? 0.41 : 0.33, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55]} />
+            <meshStandardMaterial color={hairColor} roughness={0.85} />
+          </mesh>
+        )}
+        {hairStyle === 'long' && (
+          <mesh position={[0, -0.05, -0.24]} castShadow>
+            <sphereGeometry args={[0.2, 16, 16]} />
+            <meshStandardMaterial color={hairColor} roughness={0.85} />
+          </mesh>
+        )}
+        {hairStyle === 'bun' && (
+          <mesh position={[0, 0.36, -0.14]} castShadow>
+            <sphereGeometry args={[0.14, 14, 14]} />
+            <meshStandardMaterial color={hairColor} roughness={0.85} />
+          </mesh>
+        )}
+
+        {/* Facial Hair */}
+        {(facialHair === 'beard' || facialHair === 'stubble') && (
+          <mesh position={[0, -0.14, 0.14]}>
+            <sphereGeometry args={[0.22, 16, 12, 0, Math.PI * 2, Math.PI * 0.4, Math.PI * 0.5]} />
+            <meshStandardMaterial color={hairColor} roughness={0.9} />
+          </mesh>
+        )}
+        {facialHair === 'mustache' && (
+          <mesh position={[0, -0.06, 0.29]}>
+            <boxGeometry args={[0.14, 0.03, 0.03]} />
+            <meshStandardMaterial color={hairColor} roughness={0.9} />
+          </mesh>
+        )}
+
+        {/* Eyes with subtle blink */}
+        <mesh position={[-0.1, 0.03, 0.28]} scale={[1, eyeScaleY, 1]}>
+          <sphereGeometry args={[0.04, 12, 12]} />
+          <meshStandardMaterial color="#0f172a" />
         </mesh>
-      )}
+        <mesh position={[0.1, 0.03, 0.28]} scale={[1, eyeScaleY, 1]}>
+          <sphereGeometry args={[0.04, 12, 12]} />
+          <meshStandardMaterial color="#0f172a" />
+        </mesh>
+
+        {/* Lip-sync animated mouth */}
+        <mesh position={[0, -0.12, 0.29]}>
+          <boxGeometry args={[mouthWidth, mouthHeight, 0.03]} />
+          <meshStandardMaterial color={mouth.speaking && mouth.openness > 0.2 ? '#450a0a' : '#7f1d1d'} roughness={0.6} />
+        </mesh>
+
+        {/* Head Accessories */}
+        {accessory === 'glasses' && (
+          <mesh position={[0, 0.03, 0.3]}>
+            <boxGeometry args={[0.34, 0.06, 0.02]} />
+            <meshStandardMaterial color="#475569" metalness={0.5} roughness={0.3} />
+          </mesh>
+        )}
+        {accessory === 'hat' && (
+          <group position={[0, 0.26, 0]}>
+            <mesh><cylinderGeometry args={[0.26, 0.28, 0.14, 18]} /><meshStandardMaterial color={outfit} /></mesh>
+            <mesh position={[0, -0.06, 0]}><cylinderGeometry args={[0.38, 0.38, 0.02, 18]} /><meshStandardMaterial color={outfit} /></mesh>
+          </group>
+        )}
+        {accessory === 'headwrap' && (
+          <mesh position={[0, 0.22, -0.01]}>
+            <torusGeometry args={[0.28, 0.08, 12, 24]} />
+            <meshStandardMaterial color="#f59e0b" roughness={0.7} />
+          </mesh>
+        )}
+      </group>
+
       {/* Torso */}
       <mesh position={[0, 0.96, 0]} castShadow receiveShadow>
-        <capsuleGeometry args={[0.26, 0.48, 8, 16]} />
+        <capsuleGeometry args={[outfitStyle === 'african_traditional' ? 0.3 : 0.26, 0.48, 8, 16]} />
         <meshStandardMaterial color={outfit} roughness={obj.roughness} metalness={obj.metalness} />
       </mesh>
-      {/* Corporate tie or Medical cross */}
-      {preset === 'corporate' && (
+
+      {/* Outfit Details */}
+      {(outfitStyle === 'business' || accessory === 'tie') && (
         <mesh position={[0, 1.0, 0.26]}>
           <boxGeometry args={[0.07, 0.34, 0.02]} />
           <meshStandardMaterial color="#ef4444" />
         </mesh>
       )}
-      {preset === 'medical' && (
-        <mesh position={[0.12, 1.08, 0.25]}>
-          <boxGeometry args={[0.12, 0.04, 0.02]} />
-          <meshStandardMaterial color="#ef4444" />
+      {outfitStyle === 'african_traditional' && (
+        <mesh position={[0, 1.0, 0.26]} rotation={[0, 0, 0.35]}>
+          <boxGeometry args={[0.1, 0.56, 0.03]} />
+          <meshStandardMaterial color="#f59e0b" roughness={0.5} />
         </mesh>
       )}
+      {(outfitStyle === 'medical' || accessory === 'stethoscope') && (
+        <group>
+          <mesh position={[0.12, 1.08, 0.25]}>
+            <boxGeometry args={[0.12, 0.04, 0.02]} />
+            <meshStandardMaterial color="#ef4444" />
+          </mesh>
+          <mesh position={[0, 1.18, 0.18]} rotation={[0.4, 0, 0]}>
+            <torusGeometry args={[0.18, 0.02, 8, 18, Math.PI]} />
+            <meshStandardMaterial color="#334155" metalness={0.6} />
+          </mesh>
+        </group>
+      )}
+
       {/* Arms */}
-      <mesh position={[-0.36, 0.98, 0]} rotation={[0, 0, 0.18]} castShadow>
+      <mesh position={[-0.36, 0.98, 0]} rotation={[0, 0, leftArmZ]} castShadow>
         <capsuleGeometry args={[0.075, 0.42, 8, 12]} />
         <meshStandardMaterial color={outfit} roughness={obj.roughness} />
       </mesh>
@@ -77,14 +201,23 @@ export function ProceduralCharacter({ obj, currentTime = 0 }: { obj: SceneObject
         <capsuleGeometry args={[0.075, 0.42, 8, 12]} />
         <meshStandardMaterial color={outfit} roughness={obj.roughness} />
       </mesh>
-      {/* Legs */}
-      <mesh position={[-0.13, 0.36, 0]} castShadow>
+
+      {/* Legs & Shoes */}
+      <mesh position={[-0.13, 0.36, pose === 'sitting' ? 0.22 : 0]} rotation={[pose === 'sitting' ? -1.4 : 0, 0, 0]} castShadow>
         <capsuleGeometry args={[0.09, 0.46, 8, 12]} />
         <meshStandardMaterial color={pantsColor} roughness={0.7} />
       </mesh>
-      <mesh position={[0.13, 0.36, 0]} castShadow>
+      <mesh position={[0.13, 0.36, pose === 'sitting' ? 0.22 : 0]} rotation={[pose === 'sitting' ? -1.4 : 0, 0, 0]} castShadow>
         <capsuleGeometry args={[0.09, 0.46, 8, 12]} />
         <meshStandardMaterial color={pantsColor} roughness={0.7} />
+      </mesh>
+      <mesh position={[-0.13, 0.06, pose === 'sitting' ? 0.42 : 0.05]} castShadow>
+        <boxGeometry args={[0.14, 0.1, 0.22]} />
+        <meshStandardMaterial color={shoeColor} roughness={0.5} />
+      </mesh>
+      <mesh position={[0.13, 0.06, pose === 'sitting' ? 0.42 : 0.05]} castShadow>
+        <boxGeometry args={[0.14, 0.1, 0.22]} />
+        <meshStandardMaterial color={shoeColor} roughness={0.5} />
       </mesh>
     </group>
   );

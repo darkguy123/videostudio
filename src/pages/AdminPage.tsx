@@ -1,12 +1,22 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Cloud, Copy, Database, Download, KeyRound, ShieldAlert, Trash2, Wifi } from 'lucide-react';
+import { Check, Cloud, Copy, Database, Download, HardDrive, KeyRound, Lock, LogOut, ShieldAlert, Trash2, Wifi } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
+import { getAaPanelConfig, saveAaPanelConfig, testAaPanelHealth } from '../lib/aapanelStorage';
 import { Logo } from '../components/Logo';
+
+const ADMIN_USER = 'Admin';
+const ADMIN_PASS = 'Amadarkguy123456789';
+const ADMIN_SESSION_KEY = 'ces_admin_authenticated';
 
 const CF_STORAGE_KEY = 'ces_cf_config';
 const CF_TOKEN_SESSION_KEY = 'ces_cf_api_token_session';
+
+function isAdminUnlocked() {
+  if (typeof window === 'undefined') return false;
+  return window.sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
+}
 
 function loadCfConfig() {
   if (typeof window === 'undefined') {
@@ -28,6 +38,11 @@ function loadCfConfig() {
 }
 
 export default function AdminPage({ standalone = false }: { standalone?: boolean }) {
+  const [unlocked, setUnlocked] = useState(() => isAdminUnlocked());
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+
   const [sbConfig, setSbConfig] = useState(() => getSupabaseConfig());
   const [sbUrl, setSbUrl] = useState(sbConfig.url);
   const [sbAnon, setSbAnon] = useState(sbConfig.anonKey);
@@ -41,6 +56,13 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
   const [cfUrl, setCfUrl] = useState(initialCf.url);
   const [cfStatus, setCfStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testingCf, setTestingCf] = useState(false);
+
+  const initialAa = getAaPanelConfig();
+  const [aaUrl, setAaUrl] = useState(initialAa.url);
+  const [aaToken, setAaToken] = useState(initialAa.token);
+  const [aaStatus, setAaStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testingAa, setTestingAa] = useState(false);
+
   const [copied, setCopied] = useState<'env' | 'wrangler' | null>(null);
 
   const envLocalText = [
@@ -159,6 +181,93 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
     URL.revokeObjectURL(url);
   };
 
+  const handleAdminLogin = (e: FormEvent) => {
+    e.preventDefault();
+    if (loginUser.trim() === ADMIN_USER && loginPass === ADMIN_PASS) {
+      window.sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
+      setUnlocked(true);
+      setLoginError(null);
+      setLoginPass('');
+    } else {
+      setLoginError('Invalid Admin username or password.');
+    }
+  };
+
+  const lockAdmin = () => {
+    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    setUnlocked(false);
+    setLoginUser('');
+    setLoginPass('');
+  };
+
+  if (!unlocked) {
+    return (
+      <div className={standalone ? 'grid min-h-screen place-items-center bg-gradient-to-b from-navy-950 to-navy-900 px-4 py-10' : 'grid min-h-[70vh] place-items-center px-4 py-10'}>
+        <div className="w-full max-w-md">
+          {standalone && (
+            <div className="mb-6 flex justify-center">
+              <Logo />
+            </div>
+          )}
+          <div className="card p-7">
+            <div className="flex items-center gap-2.5">
+              <div className="grid h-9 w-9 place-items-center rounded-lg bg-accent/20 text-accent-soft">
+                <Lock size={18} />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold text-white">Admin Access</h1>
+                <p className="text-xs text-slate-400">Sign in to configure Supabase &amp; Cloudflare</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAdminLogin} className="mt-5 space-y-4">
+              {loginError && (
+                <p role="alert" className="rounded-lg border border-red-400/25 bg-red-500/15 p-3 text-sm text-red-200">
+                  {loginError}
+                </p>
+              )}
+              <div>
+                <label className="label" htmlFor="admin-user">Username</label>
+                <input
+                  id="admin-user"
+                  type="text"
+                  required
+                  autoComplete="username"
+                  placeholder="Admin"
+                  className="input"
+                  value={loginUser}
+                  onChange={(e) => setLoginUser(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="admin-pass">Password</label>
+                <input
+                  id="admin-pass"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  className="input"
+                  value={loginPass}
+                  onChange={(e) => setLoginPass(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn-primary w-full">
+                <KeyRound size={16} /> Enter Admin Panel
+              </button>
+            </form>
+
+            {standalone && (
+              <div className="mt-5 flex justify-between text-xs text-slate-400">
+                <Link to="/" className="hover:text-white">Home</Link>
+                <Link to="/login" className="hover:text-white">User Login</Link>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={standalone ? 'min-h-screen px-4 py-8' : ''}>
       <div className="mx-auto max-w-4xl space-y-6">
@@ -168,15 +277,25 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
             <div className="flex gap-2">
               {sbConfig.configured && <Link to="/app" className="btn-primary !py-1.5">Open Studio</Link>}
               <Link to="/login" className="btn-secondary !py-1.5">Back to Login</Link>
+              <button type="button" onClick={lockAdmin} className="btn-secondary !py-1.5">
+                <LogOut size={14} /> Lock
+              </button>
             </div>
           </div>
         )}
 
-        <div>
-          <h1 className="text-2xl font-bold text-white">Admin &amp; Live Credentials</h1>
-          <p className="mt-1 text-sm text-slate-300">
-            Update Supabase &amp; Cloudflare Pages credentials live, or export <code className="text-accent-soft">.env.local</code> for local builds and CI.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-white">Admin &amp; Live Credentials</h1>
+            <p className="mt-1 text-sm text-slate-300">
+              Update Supabase &amp; Cloudflare Pages credentials live, or export <code className="text-accent-soft">.env.local</code> for local builds and CI.
+            </p>
+          </div>
+          {!standalone && (
+            <button type="button" onClick={lockAdmin} className="btn-secondary !py-1.5 text-xs">
+              <LogOut size={14} /> Lock Admin
+            </button>
+          )}
         </div>
 
         <div className="card border-amber-400/30 p-4 text-sm text-amber-100 flex gap-3">
@@ -307,6 +426,80 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
               </button>
             </div>
             <pre className="overflow-x-auto text-xs text-slate-300">{wranglerCmd}</pre>
+          </div>
+        </section>
+
+        {/* aaPanel File Storage section */}
+        <section className="card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive className="text-accent-mint" size={20} />
+              <h2 className="text-lg font-semibold text-white">3. aaPanel File Storage Server</h2>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-slate-200">
+              <Wifi size={12} className={aaUrl.startsWith('http') ? 'text-accent-mint' : 'text-slate-400'} />
+              {aaUrl.startsWith('http') ? 'Configured' : 'Not configured'}
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-400">
+            Store uploaded 3D models (GLB/GLTF), generated/uploaded voiceovers, SFX, thumbnails, and exported videos on your aaPanel VPS (`server/aapanel-storage.mjs`).
+          </p>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="aa-url">VITE_AAPANEL_STORAGE_URL</label>
+              <input
+                id="aa-url"
+                className="input"
+                placeholder="https://storage.yourdomain.com"
+                value={aaUrl}
+                onChange={(e) => setAaUrl(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="aa-token">AAPANEL_STORAGE_TOKEN (session only)</label>
+              <input
+                id="aa-token"
+                type="password"
+                className="input font-mono text-xs"
+                placeholder="Matching AAPANEL_STORAGE_TOKEN on your server"
+                value={aaToken}
+                onChange={(e) => setAaToken(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {aaStatus && (
+            <p role="status" className={`rounded-xl p-3 text-sm ${aaStatus.ok ? 'border border-emerald-400/25 bg-emerald-500/15 text-emerald-200' : 'border border-red-400/25 bg-red-500/15 text-red-200'}`}>
+              {aaStatus.msg}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={testingAa}
+              onClick={async () => {
+                saveAaPanelConfig(aaUrl, aaToken);
+                if (!aaUrl.trim()) {
+                  setAaStatus({ ok: true, msg: 'aaPanel Storage cleared.' });
+                  return;
+                }
+                setTestingAa(true);
+                try {
+                  const res = await testAaPanelHealth(aaUrl);
+                  setAaStatus(res);
+                } catch (err) {
+                  setAaStatus({ ok: false, msg: err instanceof Error ? err.message : 'Failed to reach aaPanel Storage server.' });
+                } finally {
+                  setTestingAa(false);
+                }
+              }}
+              className="btn-primary"
+            >
+              <HardDrive size={16} /> {testingAa ? 'Testing aaPanel…' : 'Test & Save aaPanel Storage'}
+            </button>
           </div>
         </section>
       </div>

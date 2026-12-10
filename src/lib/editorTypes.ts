@@ -2,7 +2,50 @@ export type TransformMode = 'translate' | 'rotate' | 'scale';
 
 export type LightingPreset = 'studio' | 'daylight' | 'sunset' | 'night';
 
-export type EasingKind = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
+export type EasingKind = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'step';
+
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
+export type ProjectResolution = '720p' | '1080p';
+export type ProjectFPS = 24 | 25 | 30 | 60;
+export type PreviewQuality = 'high' | 'medium' | 'low';
+
+export interface ProjectSettings {
+  resolution: ProjectResolution;
+  aspectRatio: AspectRatio;
+  fps: ProjectFPS;
+  quality: PreviewQuality;
+  folder?: string;
+}
+
+export type SceneTransitionKind = 'cut' | 'fade' | 'dissolve' | 'crossfade' | 'camera';
+
+export type MaterialKind = 'standard' | 'skin' | 'wood' | 'metal' | 'glass' | 'concrete' | 'fabric' | 'grass' | 'water';
+
+export type OutfitStyle = 'business' | 'casual' | 'medical' | 'african_traditional' | 'uniform';
+export type FacialExpression = 'neutral' | 'happy' | 'sad' | 'surprised' | 'angry' | 'thinking';
+export type HairStyle = 'short' | 'long' | 'afro' | 'bald' | 'bun' | 'fade';
+export type FacialHairStyle = 'none' | 'stubble' | 'beard' | 'mustache';
+export type CharacterAccessory = 'none' | 'glasses' | 'stethoscope' | 'hat' | 'headwrap' | 'tie';
+
+export interface CharacterConfig {
+  id: string;
+  name: string;
+  gender: 'male' | 'female';
+  height: number; // 0.7..1.25
+  build: number;  // 0.75..1.3
+  headScale: number; // 0.8..1.25
+  skinTone: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  facialHair: FacialHairStyle;
+  outfitStyle: OutfitStyle;
+  outfitColor: string;
+  secondaryColor: string;
+  shoeColor: string;
+  accessory: CharacterAccessory;
+  expression: FacialExpression;
+  rigged: boolean;
+}
 
 export type CameraShotPreset =
   | 'establishing'
@@ -19,7 +62,27 @@ export type CameraShotPreset =
   | 'tracking'
   | 'follow';
 
-export type ProceduralPose = 'none' | 'idle' | 'walk_bob' | 'wave' | 'talk_bounce';
+export type ProceduralPose =
+  | 'none'
+  | 'idle'
+  | 'walking'
+  | 'running'
+  | 'jumping'
+  | 'sitting'
+  | 'standing'
+  | 'talking'
+  | 'pointing'
+  | 'waving'
+  | 'dancing'
+  | 'laughing'
+  | 'crying'
+  | 'thinking'
+  | 'fighting'
+  | 'falling'
+  | 'getting_up'
+  | 'walk_bob'
+  | 'wave'
+  | 'talk_bounce';
 
 export interface TransformKeyframe {
   id: string;
@@ -86,7 +149,7 @@ export type PropPreset =
   | 'monitor'
   | 'crate';
 
-export type ObjectKind = 'character' | 'environment' | 'prop' | 'light' | 'imported';
+export type ObjectKind = 'character' | 'environment' | 'prop' | 'light' | 'imported' | 'group';
 
 export type Vec3 = [number, number, number];
 
@@ -113,10 +176,26 @@ export interface SceneObject {
   proceduralPose?: ProceduralPose;
   keyframes?: TransformKeyframe[];
   modelUrl?: string;
+  characterConfigId?: string;
+  characterConfig?: CharacterConfig;
+  materialKind?: MaterialKind;
+  expression?: FacialExpression;
   parentId: string | null;
 }
 
-export type MouthShape = 'closed' | 'open' | 'wide' | 'round';
+export type MouthShape =
+  | 'rest'
+  | 'closed'
+  | 'open'
+  | 'wide'
+  | 'round'
+  | 'A_E'
+  | 'O'
+  | 'U'
+  | 'F_V'
+  | 'L'
+  | 'M_B_P'
+  | 'smile';
 
 export interface MouthFrame {
   timeOffset: number;
@@ -128,30 +207,79 @@ export interface DialogueLine {
   id: string;
   speaker: string;
   characterId?: string;
+  isNarration?: boolean;
   text: string;
   startTime: number;
   duration: number;
   voiceURI?: string;
+  kokoroVoice?: string;
   rate?: number;
   pitch?: number;
   volume?: number;
+  lipSyncIntensity?: number;
+  timingOffset?: number;
+  jawMovement?: number;
+  linkedToAudio?: boolean;
+  audioUrl?: string;
+  audioAssetId?: string;
   mouthFrames?: MouthFrame[];
 }
+
+export type AudioTrackKind = 'dialogue' | 'narration' | 'sfx' | 'music' | 'ambient' | 'voice';
 
 export interface AudioTrackItem {
   id: string;
   name: string;
-  kind: 'music' | 'sfx' | 'voice';
+  kind: AudioTrackKind;
   startTime: number;
   duration: number;
   volume: number;
   url: string;
+  fadeIn?: number;
+  fadeOut?: number;
+  trimStart?: number;
+  trimEnd?: number;
+  loop?: boolean;
+  pan?: number; // -1..1
+  characterId?: string;
+}
+
+export interface SubtitleItem {
+  id: string;
+  text: string;
+  startTime: number;
+  endTime: number;
+}
+
+export type TimelineTrackKind =
+  | 'scene'
+  | 'character'
+  | 'animation'
+  | 'expression'
+  | 'dialogue'
+  | 'voiceover'
+  | 'sfx'
+  | 'music'
+  | 'subtitle'
+  | 'camera'
+  | 'object';
+
+export interface TimelineTrackMeta {
+  id: string;
+  name: string;
+  kind: TimelineTrackKind;
+  locked: boolean;
+  muted: boolean;
+  hidden: boolean;
+  order: number;
 }
 
 export interface SceneData {
   id: string;
   name: string;
   duration: number;
+  transition?: SceneTransitionKind;
+  transitionDuration?: number;
   backgroundColor: string;
   lightingPreset: LightingPreset;
   shadows: boolean;
@@ -159,11 +287,15 @@ export interface SceneData {
   cameraKeyframes?: CameraKeyframe[];
   dialogueLines?: DialogueLine[];
   audioTracks?: AudioTrackItem[];
+  subtitles?: SubtitleItem[];
+  tracks?: TimelineTrackMeta[];
 }
 
 export interface ProjectDocument {
-  schemaVersion: 1;
+  schemaVersion: number;
   activeSceneId: string;
+  settings?: ProjectSettings;
+  characters?: CharacterConfig[];
   scenes: SceneData[];
 }
 

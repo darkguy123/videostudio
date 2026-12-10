@@ -1,7 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Boxes, Building2, Eye, EyeOff, Layers, Lock, Trash2, Unlock, Upload, User } from 'lucide-react';
 import { useEditorStore } from '../../lib/editorStore';
-import type { CharacterPreset, EnvironmentPreset, PropPreset } from '../../lib/editorTypes';
+import type { CharacterConfig, CharacterPreset, EnvironmentPreset, PropPreset } from '../../lib/editorTypes';
+import { listCharactersLocal } from '../../lib/studioDb';
+import { uploadFileToAaPanel } from '../../lib/aapanelStorage';
+import { useAuth } from '../../lib/auth';
 import { inspectGLBFile } from './ImportedGLBModel';
 
 const CHARACTERS: { preset: CharacterPreset; label: string; color: string }[] = [
@@ -50,16 +53,23 @@ export function LeftAssetPanel() {
   const [tab, setTab] = useState<Tab>('characters');
   const [importErr, setImportErr] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [customChars, setCustomChars] = useState<CharacterConfig[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const { user } = useAuth();
   const { doc, selectedId, selectObject, addObject, updateObject, deleteObject } = useEditorStore();
   const scene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
+
+  useEffect(() => {
+    listCharactersLocal().then(setCustomChars);
+  }, []);
 
   const handleGLB = async (file: File) => {
     setImportErr(null);
     setImporting(true);
     try {
       const info = await inspectGLBFile(file);
+      const uploaded = await uploadFileToAaPanel(file, 'models', user?.id ?? 'anonymous', file.name);
       addObject({
         name: file.name.replace(/\.(glb|gltf)$/i, ''),
         kind: 'imported',
@@ -73,7 +83,7 @@ export function LeftAssetPanel() {
         locked: false,
         rigged: info.rigged,
         clipNames: info.clipNames,
-        modelUrl: info.objectUrl,
+        modelUrl: uploaded.storedOn === 'aapanel' ? uploaded.url : info.objectUrl,
         parentId: null,
       });
     } catch (e) {
@@ -129,6 +139,44 @@ export function LeftAssetPanel() {
               <Upload size={14} /> {importing ? 'Inspecting GLB…' : 'Import GLB / GLTF'}
             </button>
             {importErr && <p className="rounded bg-red-500/10 p-2 text-xs text-red-300">{importErr}</p>}
+            {customChars.length > 0 && (
+              <>
+                <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-accent-soft">My Studio Characters</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {customChars.map((cc) => (
+                    <button
+                      key={cc.id}
+                      type="button"
+                      onClick={() =>
+                        addObject({
+                          name: cc.name,
+                          kind: 'character',
+                          preset: cc.gender === 'female' ? 'female' : 'male',
+                          position: [0, 0, 0],
+                          rotation: [0, 0, 0],
+                          scale: [1, 1, 1],
+                          color: cc.outfitColor,
+                          secondaryColor: cc.skinTone,
+                          metalness: 0.05,
+                          roughness: 0.65,
+                          visible: true,
+                          locked: false,
+                          rigged: cc.rigged,
+                          characterConfigId: cc.id,
+                          characterConfig: cc,
+                          expression: cc.expression,
+                          parentId: null,
+                        })
+                      }
+                      className="flex items-center gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-2 text-left text-xs text-white hover:border-accent"
+                    >
+                      <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: cc.outfitColor }} />
+                      <span className="truncate">{cc.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Procedural Cartoon Characters</p>
             <div className="grid grid-cols-1 gap-1.5">
               {CHARACTERS.map((c) => (

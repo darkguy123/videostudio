@@ -1,15 +1,22 @@
 import { create } from 'zustand';
 import {
   createDefaultDocument,
+  type AudioTrackItem,
   type CameraKeyframe,
+  type CharacterConfig,
   type ClipSegment,
+  type DialogueLine,
   type EasingKind,
   type LightingPreset,
   type ProjectDocument,
+  type ProjectSettings,
   type SceneData,
   type SceneObject,
+  type SubtitleItem,
+  type TimelineTrackMeta,
   type TransformMode,
 } from './editorTypes';
+import { estimateDialogueDuration, generateMouthFrames } from './voiceAndLipSync';
 
 const MAX_HISTORY = 50;
 
@@ -59,8 +66,31 @@ interface EditorState {
   updateClipSegment: (objId: string, segId: string, patch: Partial<ClipSegment>) => void;
   deleteClipSegment: (objId: string, segId: string) => void;
 
-  updateActiveScene: (patch: Partial<Pick<SceneData, 'name' | 'backgroundColor' | 'lightingPreset' | 'shadows' | 'duration'>>) => void;
+  addDialogueLine: (line: Omit<DialogueLine, 'id' | 'mouthFrames'>) => string;
+  updateDialogueLine: (id: string, patch: Partial<DialogueLine>) => void;
+  deleteDialogueLine: (id: string) => void;
+  regenerateDialogueMouth: (id: string) => void;
+
+  addAudioTrack: (track: Omit<AudioTrackItem, 'id'>) => string;
+  updateAudioTrack: (id: string, patch: Partial<AudioTrackItem>) => void;
+  deleteAudioTrack: (id: string) => void;
+
+  addSubtitle: (sub: Omit<SubtitleItem, 'id'>) => string;
+  updateSubtitle: (id: string, patch: Partial<SubtitleItem>) => void;
+  deleteSubtitle: (id: string) => void;
+
+  updateProjectSettings: (patch: Partial<ProjectSettings>) => void;
+  saveCharacterConfig: (char: CharacterConfig) => void;
+  groupObjects: (ids: string[], groupName?: string) => string | null;
+  ungroupObject: (groupId: string) => void;
+  updateTrackMeta: (trackId: string, patch: Partial<TimelineTrackMeta>) => void;
+  addCustomTrack: (name: string, kind: TimelineTrackMeta['kind']) => void;
+  deleteTrackMeta: (trackId: string) => void;
+
+  updateActiveScene: (patch: Partial<Pick<SceneData, 'name' | 'backgroundColor' | 'lightingPreset' | 'shadows' | 'duration' | 'transition' | 'transitionDuration'>>) => void;
   addScene: () => void;
+  duplicateScene: (sceneId: string) => void;
+  reorderScenes: (fromIndex: number, toIndex: number) => void;
   switchScene: (sceneId: string) => void;
   deleteScene: (sceneId: string) => void;
   applyGeneratedScenes: (scenes: SceneData[]) => void;
@@ -292,6 +322,220 @@ export const useEditorStore = create<EditorState>((set, get) => {
       });
     },
 
+    addDialogueLine: (line) => {
+      const id = crypto.randomUUID();
+      const duration = line.duration || estimateDialogueDuration(line.text, line.rate);
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.dialogueLines ?? [];
+        list.push({
+          ...line,
+          id,
+          duration,
+          mouthFrames: generateMouthFrames(line.text, duration),
+        });
+        list.sort((a, b) => a.startTime - b.startTime);
+        scene.dialogueLines = list;
+      });
+      return id;
+    },
+
+    updateDialogueLine: (id, patch) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.dialogueLines ?? [];
+        const idx = list.findIndex((l) => l.id === id);
+        if (idx < 0) return;
+        const next = { ...list[idx], ...patch };
+        if ((patch.text !== undefined || patch.duration !== undefined) && !patch.mouthFrames) {
+          next.mouthFrames = generateMouthFrames(next.text, next.duration);
+        }
+        list[idx] = next;
+        list.sort((a, b) => a.startTime - b.startTime);
+        scene.dialogueLines = list;
+      });
+    },
+
+    deleteDialogueLine: (id) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        scene.dialogueLines = (scene.dialogueLines ?? []).filter((l) => l.id !== id);
+      });
+    },
+
+    regenerateDialogueMouth: (id) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.dialogueLines ?? [];
+        const idx = list.findIndex((l) => l.id === id);
+        if (idx >= 0) {
+          list[idx] = {
+            ...list[idx],
+            mouthFrames: generateMouthFrames(list[idx].text, list[idx].duration),
+          };
+          scene.dialogueLines = list;
+        }
+      });
+    },
+
+    addAudioTrack: (track) => {
+      const id = crypto.randomUUID();
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.audioTracks ?? [];
+        list.push({ ...track, id });
+        scene.audioTracks = list;
+      });
+      return id;
+    },
+
+    updateAudioTrack: (id, patch) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.audioTracks ?? [];
+        const idx = list.findIndex((t) => t.id === id);
+        if (idx >= 0) {
+          list[idx] = { ...list[idx], ...patch };
+          scene.audioTracks = list;
+        }
+      });
+    },
+
+    deleteAudioTrack: (id) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        scene.audioTracks = (scene.audioTracks ?? []).filter((t) => t.id !== id);
+      });
+    },
+
+    addSubtitle: (sub) => {
+      const id = crypto.randomUUID();
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.subtitles ?? [];
+        list.push({ ...sub, id });
+        list.sort((a, b) => a.startTime - b.startTime);
+        scene.subtitles = list;
+      });
+      return id;
+    },
+
+    updateSubtitle: (id, patch) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.subtitles ?? [];
+        const idx = list.findIndex((s) => s.id === id);
+        if (idx >= 0) {
+          list[idx] = { ...list[idx], ...patch };
+          list.sort((a, b) => a.startTime - b.startTime);
+          scene.subtitles = list;
+        }
+      });
+    },
+
+    deleteSubtitle: (id) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        scene.subtitles = (scene.subtitles ?? []).filter((s) => s.id !== id);
+      });
+    },
+
+    updateProjectSettings: (patch) => {
+      commit((d) => {
+        d.settings = {
+          resolution: d.settings?.resolution ?? '1080p',
+          aspectRatio: d.settings?.aspectRatio ?? '16:9',
+          fps: d.settings?.fps ?? 30,
+          quality: d.settings?.quality ?? 'high',
+          ...d.settings,
+          ...patch,
+        };
+      });
+    },
+
+    saveCharacterConfig: (char) => {
+      commit((d) => {
+        const list = d.characters ?? [];
+        const idx = list.findIndex((c) => c.id === char.id);
+        if (idx >= 0) list[idx] = char;
+        else list.push(char);
+        d.characters = list;
+      });
+    },
+
+    groupObjects: (ids, groupName = 'Group') => {
+      if (ids.length === 0) return null;
+      const groupId = crypto.randomUUID();
+      commit((d) => {
+        const scene = getActiveScene(d);
+        scene.objects.push({
+          id: groupId,
+          name: groupName,
+          kind: 'group',
+          position: [0, 0, 0],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+          color: '#6366f1',
+          metalness: 0,
+          roughness: 1,
+          visible: true,
+          locked: false,
+          rigged: false,
+          parentId: null,
+        });
+        for (const o of scene.objects) {
+          if (ids.includes(o.id)) o.parentId = groupId;
+        }
+      });
+      return groupId;
+    },
+
+    ungroupObject: (groupId) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        for (const o of scene.objects) {
+          if (o.parentId === groupId) o.parentId = null;
+        }
+        scene.objects = scene.objects.filter((o) => o.id !== groupId);
+      });
+    },
+
+    updateTrackMeta: (trackId, patch) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.tracks ?? [];
+        const idx = list.findIndex((t) => t.id === trackId);
+        if (idx >= 0) {
+          list[idx] = { ...list[idx], ...patch };
+          scene.tracks = list;
+        }
+      });
+    },
+
+    addCustomTrack: (name, kind) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        const list = scene.tracks ?? [];
+        list.push({
+          id: crypto.randomUUID(),
+          name,
+          kind,
+          locked: false,
+          muted: false,
+          hidden: false,
+          order: list.length,
+        });
+        scene.tracks = list;
+      });
+    },
+
+    deleteTrackMeta: (trackId) => {
+      commit((d) => {
+        const scene = getActiveScene(d);
+        scene.tracks = (scene.tracks ?? []).filter((t) => t.id !== trackId);
+      });
+    },
+
     updateActiveScene: (patch) => {
       commit((d) => {
         const scene = getActiveScene(d);
@@ -306,6 +550,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
           id,
           name: `Scene ${d.scenes.length + 1}`,
           duration: 10,
+          transition: 'cut',
+          transitionDuration: 0.5,
           backgroundColor: '#0b1226',
           lightingPreset: 'studio' as LightingPreset,
           shadows: true,
@@ -314,6 +560,34 @@ export const useEditorStore = create<EditorState>((set, get) => {
         d.activeSceneId = id;
       });
       set({ selectedId: null });
+    },
+
+    duplicateScene: (sceneId) => {
+      const src = get().doc.scenes.find((s) => s.id === sceneId);
+      if (!src) return;
+      const copy: SceneData = structuredClone(src);
+      copy.id = crypto.randomUUID();
+      copy.name = `${src.name} (Copy)`;
+      commit((d) => {
+        d.scenes.push(copy);
+        d.activeSceneId = copy.id;
+      });
+      set({ selectedId: null });
+    },
+
+    reorderScenes: (fromIndex, toIndex) => {
+      commit((d) => {
+        if (
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= d.scenes.length ||
+          toIndex >= d.scenes.length
+        ) {
+          return;
+        }
+        const [moved] = d.scenes.splice(fromIndex, 1);
+        d.scenes.splice(toIndex, 0, moved);
+      });
     },
 
     switchScene: (sceneId) => {

@@ -1,19 +1,38 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { Boxes, Building2, Loader2, User } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import './index.css';
 import { AuthProvider } from './lib/auth';
+import { useEditorStore } from './lib/editorStore';
 import { ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
 import InfoPage from './pages/InfoPage';
 import AdminPage from './pages/AdminPage';
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from './pages/AuthPages';
 import {
-  DashboardHome, DashboardLayout, LibraryPage, ProjectsPage, SettingsPage, TemplatesPage, VideosPage,
+  DashboardHome, DashboardLayout, ProjectsPage, SettingsPage, TemplatesPage, VideosPage,
 } from './pages/Dashboard';
 
 const EditorPage = lazy(() => import('./pages/EditorPage'));
+const CharacterStudioPage = lazy(() => import('./pages/CharacterStudioPage'));
+const AssetLibraryPage = lazy(() => import('./pages/AssetLibraryPage'));
+const SceneManagerPage = lazy(() => import('./pages/SceneManagerPage'));
+const AnimationStudioPage = lazy(() => import('./pages/AnimationStudioPage'));
+const VoiceStudioPage = lazy(() => import('./pages/VoiceStudioPage'));
+const SoundStudioPage = lazy(() => import('./pages/SoundStudioPage'));
+const ExportManagerPage = lazy(() => import('./pages/ExportManagerPage'));
+
+function EditorRedirect() {
+  const projectId = useEditorStore((s) => s.projectId);
+  return <Navigate to={projectId ? `/app/project/${projectId}` : '/app/projects'} replace />;
+}
+
+const LazyWrap = ({ children }: { children: React.ReactNode }) => (
+  <Suspense fallback={<div className="grid h-64 place-items-center"><Loader2 className="animate-spin text-accent-soft" /></div>}>
+    {children}
+  </Suspense>
+);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -41,9 +60,14 @@ createRoot(document.getElementById('root')!).render(
               <Route index element={<DashboardHome />} />
               <Route path="projects" element={<ProjectsPage />} />
               <Route path="videos" element={<VideosPage />} />
-              <Route path="characters" element={<LibraryPage table="characters" title="My Characters" icon={User} note="Character import is available inside the 3D Editor." />} />
-              <Route path="environments" element={<LibraryPage table="environments" title="My Environments" icon={Building2} note="Environment presets are available inside the 3D Editor." />} />
-              <Route path="assets" element={<LibraryPage table="project_assets" title="My Assets" icon={Boxes} note="GLB/GLTF import is available inside the 3D Editor." />} />
+              <Route path="characters" element={<LazyWrap><CharacterStudioPage /></LazyWrap>} />
+              <Route path="assets" element={<LazyWrap><AssetLibraryPage /></LazyWrap>} />
+              <Route path="scenes" element={<LazyWrap><SceneManagerPage /></LazyWrap>} />
+              <Route path="animations" element={<LazyWrap><AnimationStudioPage /></LazyWrap>} />
+              <Route path="voice" element={<LazyWrap><VoiceStudioPage /></LazyWrap>} />
+              <Route path="sound" element={<LazyWrap><SoundStudioPage /></LazyWrap>} />
+              <Route path="editor" element={<EditorRedirect />} />
+              <Route path="export" element={<LazyWrap><ExportManagerPage /></LazyWrap>} />
               <Route path="templates" element={<TemplatesPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="admin" element={<AdminPage />} />

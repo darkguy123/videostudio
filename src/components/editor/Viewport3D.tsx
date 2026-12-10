@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { useEditorStore } from '../../lib/editorStore';
 import { sampleCameraAtTime, sampleObjectAtTime } from '../../lib/animation';
-import type { LightingPreset, SceneObject } from '../../lib/editorTypes';
+import type { DialogueLine, LightingPreset, SceneObject } from '../../lib/editorTypes';
 import { ProceduralCharacter, ProceduralEnvironment, ProceduralProp } from './ProceduralAssets';
 import { ImportErrorBoundary, ImportedGLBModel } from './ImportedGLBModel';
 
@@ -67,6 +67,7 @@ function PlaybackAndCameraRig({ controlsRef }: { controlsRef: React.RefObject<Or
 function SceneNode({
   obj,
   currentTime,
+  dialogueLines,
   selected,
   isPreview,
   onSelect,
@@ -76,6 +77,7 @@ function SceneNode({
 }: {
   obj: SceneObject;
   currentTime: number;
+  dialogueLines?: DialogueLine[];
   selected: boolean;
   isPreview: boolean;
   onSelect: () => void;
@@ -100,7 +102,7 @@ function SceneNode({
         onSelect();
       }}
     >
-      {obj.kind === 'character' && <ProceduralCharacter obj={obj} currentTime={currentTime} />}
+      {obj.kind === 'character' && <ProceduralCharacter obj={obj} currentTime={currentTime} dialogueLines={dialogueLines} />}
       {obj.kind === 'environment' && <ProceduralEnvironment obj={obj} />}
       {obj.kind === 'prop' && <ProceduralProp obj={obj} />}
       {obj.kind === 'light' && (
@@ -155,12 +157,16 @@ export function Viewport3D() {
 
   const scene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
   const light = LIGHTING[scene.lightingPreset] ?? LIGHTING.studio;
+  const activeSubtitle = scene.subtitles?.find((sub) => currentTime >= sub.startTime && currentTime <= sub.endTime);
+  const quality = doc.settings?.quality ?? 'high';
+  const dpr: [number, number] = quality === 'low' ? [0.75, 0.75] : quality === 'medium' ? [1, 1] : [1, 1.5];
 
   return (
     <div className="relative h-full w-full select-none bg-navy-950">
       <Canvas
         shadows={scene.shadows}
-        dpr={[1, 1.5]}
+        dpr={dpr}
+        gl={{ preserveDrawingBuffer: true }}
         camera={{ position: [5.5, 4.2, 7.5], fov: 45 }}
         onPointerMissed={() => !isPreview && selectObject(null)}
       >
@@ -198,6 +204,7 @@ export function Viewport3D() {
             key={obj.id}
             obj={obj}
             currentTime={currentTime}
+            dialogueLines={scene.dialogueLines}
             selected={obj.id === selectedId}
             isPreview={isPreview}
             transformMode={transformMode}
@@ -212,6 +219,12 @@ export function Viewport3D() {
         <PlaybackAndCameraRig controlsRef={controlsRef} />
         <OrbitControls ref={controlsRef} makeDefault enabled={!dragging && !useCameraTrack} />
       </Canvas>
+
+      {activeSubtitle && (
+        <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 rounded-lg bg-black/75 px-4 py-1.5 text-center text-sm font-medium text-white shadow-lg backdrop-blur">
+          {activeSubtitle.text}
+        </div>
+      )}
 
       <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-white/10 bg-navy-900/80 px-3 py-1.5 text-xs text-slate-300 backdrop-blur">
         {useCameraTrack ? 'Camera Track Active (Timeline)' : 'Orbit: Drag · Pan: Right-drag · Zoom: Scroll · W/E/R'}
