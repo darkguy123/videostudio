@@ -164,23 +164,22 @@ export function Viewport3D() {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const cameraRef = useRef<THREE.Camera | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [glCanvas, setGlCanvas] = useState<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    const canvas = glCanvasRef.current;
-    if (!canvas) return;
+    if (!glCanvas) return;
     const onLost = (e: Event) => {
       e.preventDefault();
       setContextLost(true);
     };
     const onRestored = () => setContextLost(false);
-    canvas.addEventListener('webglcontextlost', onLost);
-    canvas.addEventListener('webglcontextrestored', onRestored);
+    glCanvas.addEventListener('webglcontextlost', onLost);
+    glCanvas.addEventListener('webglcontextrestored', onRestored);
     return () => {
-      canvas.removeEventListener('webglcontextlost', onLost);
-      canvas.removeEventListener('webglcontextrestored', onRestored);
+      glCanvas.removeEventListener('webglcontextlost', onLost);
+      glCanvas.removeEventListener('webglcontextrestored', onRestored);
     };
-  }, []);
+  }, [glCanvas]);
 
   const scene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
   const light = LIGHTING[scene.lightingPreset] ?? LIGHTING.studio;
@@ -240,7 +239,7 @@ export function Viewport3D() {
         gl={{ preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
         camera={{ position: [5.5, 4.2, 7.5], fov: 45 }}
         onCreated={({ gl }) => {
-          glCanvasRef.current = gl.domElement;
+          setGlCanvas(gl.domElement);
         }}
         onPointerMissed={() => !isPreview && selectObject(null)}
       >

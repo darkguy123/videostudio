@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEditorStore } from '../lib/editorStore';
 import { loadProjectDocument, saveProjectDocument, updateProject } from '../lib/projects';
-import { saveProjectVersion } from '../lib/studioDb';
+import { saveProjectVersion, saveLocalDraft, loadLocalDraft, clearLocalDraft, type LocalDraftEntry } from '../lib/studioDb';
 import { getAaPanelConfig, uploadFileToAaPanel } from '../lib/aapanelStorage';
 import { useAuth } from '../lib/auth';
 import { EditorToolbar } from '../components/editor/EditorToolbar';
@@ -22,18 +22,22 @@ const ExportModal = lazy(() =>
 const VersionHistoryModal = lazy(() =>
   import('../components/editor/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
 );
+const KeyboardShortcutsModal = lazy(() =>
+  import('../components/editor/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal })),
+);
 
 export default function EditorPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [modal, setModal] = useState<'ai' | 'export' | 'history' | null>(null);
+  const [modal, setModal] = useState<'ai' | 'export' | 'history' | 'shortcuts' | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'viewport' | 'assets' | 'inspector'>('viewport');
+  const [recoverableDraft, setRecoverableDraft] = useState<LocalDraftEntry | null>(null);
 
   const {
-    initProject, projectId, projectTitle, doc, dirty, selectedId, isPreview, isPlaying,
-    setSaveStatus, markSaved, undo, redo, deleteObject, setTransformMode, setIsPlaying,
+    initProject, projectId, projectTitle, doc, dirty, selectedId, isPreview, isPlaying, showGrid,
+    setSaveStatus, markSaved, undo, redo, deleteObject, selectObject, setTransformMode, setIsPlaying, setShowGrid, setIsPreview,
   } = useEditorStore();
 
   useEffect(() => {
@@ -45,6 +49,8 @@ export default function EditorPage() {
       .then((p) => {
         if (!active) return;
         initProject(p.id, p.title, p.document);
+        const draft = loadLocalDraft(p.id);
+        if (draft) setRecoverableDraft(draft);
         setLoading(false);
       })
       .catch((e) => {
@@ -85,20 +91,34 @@ export default function EditorPage() {
           }, 'image/webp', 0.7);
         }
       }
+      clearLocalDraft(projectId);
+      setRecoverableDraft(null);
       markSaved();
     } catch (e) {
       setSaveStatus('error', e instanceof Error ? e.message : 'Save failed');
     }
   }, [projectId, projectTitle, doc, setSaveStatus, markSaved]);
 
-  // Debounced cloud autosave (2 seconds after last edit)
+  // Debounced cloud autosave (2 seconds after last edit) + immediate local crash-recovery draft
   useEffect(() => {
-    if (!dirty || loading) return;
+    if (!dirty || loading || !projectId) return;
+    saveLocalDraft(projectId, projectTitle, doc);
     const t = setTimeout(() => {
       handleSave();
     }, 2000);
     return () => clearTimeout(t);
-  }, [dirty, loading, handleSave]);
+  }, [dirty, loading, projectId, projectTitle, doc, handleSave]);
+
+  // Warn before closing tab with unsaved changes
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -122,16 +142,29 @@ export default function EditorPage() {
         setIsPlaying(!isPlaying);
         return;
       }
+      if (e.key === 'Escape') {
+        if (modal) setModal(null);
+        else if (isPreview) setIsPreview(false);
+        else if (selectedId) selectObject(null);
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setModal((m) => (m === 'shortcuts' ? null : 'shortcuts'));
+        return;
+      }
       if (e.key.toLowerCase() === 'w') setTransformMode('translate');
       else if (e.key.toLowerCase() === 'e') setTransformMode('rotate');
       else if (e.key.toLowerCase() === 'r') setTransformMode('scale');
+      else if (e.key.toLowerCase() === 'g') setShowGrid(!showGrid);
+      else if (e.key.toLowerCase() === 'p') setIsPreview(!isPreview);
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         deleteObject(selectedId);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSave, undo, redo, setTransformMode, deleteObject, selectedId, isPlaying, setIsPlaying]);
+  }, [handleSave, undo, redo, setTransformMode, deleteObject, selectObject, selectedId, isPlaying, setIsPlaying, showGrid, setShowGrid, isPreview, setIsPreview, modal]);
 
   if (loading) {
     return (
@@ -157,6 +190,35 @@ export default function EditorPage() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-navy-950">
       <EditorToolbar onSave={handleSave} onOpenModal={setModal} />
+      {recoverableDraft && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+          <span>
+            Unsaved local draft found from {new Date(recoverableDraft.savedAt).toLocaleString()}.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (projectId) initProject(projectId, recoverableDraft.title, recoverableDraft.doc);
+                setRecoverableDraft(null);
+              }}
+              className="rounded bg-amber-400 px-2.5 py-0.5 font-semibold text-navy-950 hover:bg-amber-300"
+            >
+              Restore Draft
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (projectId) clearLocalDraft(projectId);
+                setRecoverableDraft(null);
+              }}
+              className="rounded border border-amber-300/30 px-2 py-0.5 text-amber-200 hover:bg-white/10"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
       {!isPreview && <PromptCommandBar />}
 
       {!isPreview && (
@@ -203,6 +265,7 @@ export default function EditorPage() {
           {modal === 'ai' && <AIDirectorModal onClose={() => setModal(null)} />}
           {modal === 'export' && <ExportModal onClose={() => setModal(null)} />}
           {modal === 'history' && <VersionHistoryModal onClose={() => setModal(null)} />}
+          {modal === 'shortcuts' && <KeyboardShortcutsModal onClose={() => setModal(null)} />}
         </Suspense>
       )}
     </div>

@@ -165,3 +165,51 @@ export async function getAllProjectFoldersLocal(): Promise<Record<string, string
     return {};
   }
 }
+
+export interface LocalDraftEntry {
+  projectId: string;
+  title: string;
+  savedAt: string;
+  doc: ProjectDocument;
+}
+
+const DRAFT_PREFIX = 'ces_local_draft_';
+
+export function saveLocalDraft(projectId: string, title: string, doc: ProjectDocument): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const entry: LocalDraftEntry = {
+      projectId,
+      title,
+      savedAt: new Date().toISOString(),
+      doc,
+    };
+    window.localStorage.setItem(`${DRAFT_PREFIX}${projectId}`, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+export function loadLocalDraft(projectId: string): LocalDraftEntry | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(`${DRAFT_PREFIX}${projectId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalDraftEntry;
+    if (!parsed || parsed.projectId !== projectId || !parsed.doc || !Array.isArray(parsed.doc.scenes)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLocalDraft(projectId: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(`${DRAFT_PREFIX}${projectId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
