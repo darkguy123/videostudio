@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import './index.css';
 import { AuthProvider } from './lib/auth';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { useEditorStore } from './lib/editorStore';
 import { ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
@@ -36,7 +37,8 @@ const LazyWrap = ({ children }: { children: React.ReactNode }) => (
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
       <AuthProvider>
         <Routes>
           <Route path="/" element={<LandingPage />} />
@@ -79,5 +81,6 @@ createRoot(document.getElementById('root')!).render(
         </Routes>
       </AuthProvider>
     </BrowserRouter>
+    </AppErrorBoundary>
   </StrictMode>,
 );
