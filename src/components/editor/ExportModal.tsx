@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Coins, Download, Film, Loader2, Share2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useEditorStore } from '../../lib/editorStore';
 import { useAuth } from '../../lib/auth';
 import { uploadFileToAaPanel } from '../../lib/aapanelStorage';
 import { buildExportAudioPlan, type ScheduledAudioCue } from '../../lib/exportAudio';
+import { recordExportJob } from '../../lib/exportJobs';
 import {
   calculateExportCredits,
   CREDIT_TOPUP_PACK,
@@ -13,7 +14,10 @@ import {
   openPaystackCheckout,
 } from '../../lib/credits';
 import { updateProject } from '../../lib/projects';
-import { CompiledVideoPreviewModal } from './CompiledVideoPreviewModal';
+
+const CompiledVideoPreviewModal = lazy(() =>
+  import('./CompiledVideoPreviewModal').then((m) => ({ default: m.CompiledVideoPreviewModal })),
+);
 
 interface FormatOption {
   label: string;
@@ -95,6 +99,8 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
 
   const cancelRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const downloadUrlRef = useRef<string | null>(null);
+  downloadUrlRef.current = downloadUrl;
 
   useEffect(() => {
     return () => {
@@ -102,9 +108,9 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
       if (recorderRef.current && recorderRef.current.state === 'recording') {
         recorderRef.current.stop();
       }
-      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      if (downloadUrlRef.current) URL.revokeObjectURL(downloadUrlRef.current);
     };
-  }, [downloadUrl]);
+  }, []);
 
   const activeScene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
   const scenesToExport = scope === 'all' ? doc.scenes : [activeScene];
@@ -330,9 +336,32 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
       }
       if (projectId) {
         updateProject(projectId, { video_status: 'ready' }).catch(() => {});
+        recordExportJob({
+          userId: user?.id ?? 'anonymous',
+          projectId,
+          status: 'done',
+          format: fmt.ext,
+          width,
+          height,
+          fps,
+          outputPath: uploaded.storedOn === 'aapanel' ? uploaded.url : null,
+        }).catch(() => {});
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Export failed.');
+      const message = err instanceof Error ? err.message : 'Export failed.';
+      setError(message);
+      if (projectId) {
+        recordExportJob({
+          userId: user?.id ?? 'anonymous',
+          projectId,
+          status: 'failed',
+          format: fmt.ext,
+          width,
+          height,
+          fps,
+          error: message,
+        }).catch(() => {});
+      }
     } finally {
       setRendering(false);
     }
@@ -543,14 +572,16 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         )}
 
         {showPreviewPopup && downloadUrl && compiledBlob && (
-          <CompiledVideoPreviewModal
-            videoUrl={downloadUrl}
-            videoBlob={compiledBlob}
-            filename={safeFilename}
-            defaultTitle={projectTitle || 'Cartoon Explainer Video'}
-            publicVideoUrl={publicVideoUrl}
-            onClose={() => setShowPreviewPopup(false)}
-          />
+          <Suspense fallback={null}>
+            <CompiledVideoPreviewModal
+              videoUrl={downloadUrl}
+              videoBlob={compiledBlob}
+              filename={safeFilename}
+              defaultTitle={projectTitle || 'Cartoon Explainer Video'}
+              publicVideoUrl={publicVideoUrl}
+              onClose={() => setShowPreviewPopup(false)}
+            />
+          </Suspense>
         )}
 
         <div className="flex justify-end gap-2 pt-1">

@@ -1,12 +1,20 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Film, Settings2 } from 'lucide-react';
+import { CheckCircle2, Clock, Download, Film, Settings2, XCircle } from 'lucide-react';
 import { useEditorStore } from '../lib/editorStore';
+import { listExportJobs, type ExportJob } from '../lib/exportJobs';
 import type { AspectRatio, ProjectFPS, ProjectResolution } from '../lib/editorTypes';
 
 export default function ExportManagerPage() {
   const { projectId, projectTitle, doc, updateProjectSettings } = useEditorStore();
   const settings = doc.settings ?? { resolution: '1080p', aspectRatio: '16:9', fps: 30, quality: 'high' };
   const totalDuration = doc.scenes.reduce((sum, s) => sum + s.duration, 0);
+  const [jobs, setJobs] = useState<ExportJob[]>([]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    listExportJobs(projectId).then(setJobs).catch(() => {});
+  }, [projectId]);
 
   if (!projectId) {
     return (
@@ -75,6 +83,45 @@ export default function ExportManagerPage() {
             </select>
           </div>
         </div>
+      </div>
+
+      <div className="card space-y-3 p-6 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Clock size={16} className="text-accent-soft" /> Recent Export History
+          </div>
+          <span className="text-slate-400">{jobs.length} render{jobs.length === 1 ? '' : 's'}</span>
+        </div>
+        {jobs.length === 0 ? (
+          <p className="text-slate-400">No renders recorded for this project yet. Open the editor and click Export to render your first video.</p>
+        ) : (
+          <ul className="space-y-2">
+            {jobs.map((job) => (
+              <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-navy-900/60 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  {job.status === 'done' ? (
+                    <CheckCircle2 size={14} className="text-emerald-400" />
+                  ) : (
+                    <XCircle size={14} className="text-red-400" />
+                  )}
+                  <span className="font-medium uppercase text-white">{job.format}</span>
+                  <span className="text-slate-400">
+                    {job.width && job.height ? `${job.width}×${job.height}` : 'Default'} · {job.fps ?? 30} FPS
+                  </span>
+                  {job.error && <span className="text-red-300">— {job.error}</span>}
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-slate-500">{new Date(job.created_at).toLocaleString()}</span>
+                  {job.output_path && (
+                    <a href={`${job.output_path}?download=1`} download className="btn-secondary !px-2 !py-1 text-[11px]">
+                      <Download size={12} /> Download
+                    </a>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );

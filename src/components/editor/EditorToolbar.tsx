@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import {
-  ArrowLeft, Check, Eye, Film, Grid3X3, Loader2, Move, Redo2, RotateCw, Save, Scale, Sparkles, Undo2, AlertTriangle,
+  ArrowLeft, Check, Eye, Film, Grid3X3, History, Loader2, Move, Redo2, RotateCw, Save, Scale, Sparkles, Undo2, AlertTriangle,
 } from 'lucide-react';
 import { useEditorStore } from '../../lib/editorStore';
 
@@ -9,7 +9,7 @@ export function EditorToolbar({
   onOpenModal,
 }: {
   onSave: () => void;
-  onOpenModal: (which: 'ai' | 'export') => void;
+  onOpenModal: (which: 'ai' | 'export' | 'history') => void;
 }) {
   const {
     projectTitle, setProjectTitle, saveStatus, dirty, undo, redo, past, future,
@@ -91,6 +91,9 @@ export function EditorToolbar({
           className={`btn !px-3 !py-1.5 text-xs ${isPreview ? 'bg-accent-mint text-navy-950' : 'border border-white/15 text-white hover:bg-white/10'}`}
         >
           <Eye size={14} /> {isPreview ? 'Exit Preview' : 'Preview'}
+        </button>
+        <button type="button" onClick={() => onOpenModal('history')} className="btn-secondary !px-2.5 !py-1.5 text-xs" title="Local Version History">
+          <History size={14} />
         </button>
         <button type="button" onClick={() => onOpenModal('ai')} className="btn-secondary !px-3 !py-1.5 text-xs">
           <Sparkles size={14} className="text-accent-soft" /> AI Director

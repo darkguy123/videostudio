@@ -1,4 +1,4 @@
-import { Suspense, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Grid, OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -160,9 +160,27 @@ export function Viewport3D() {
   const { doc, selectedId, transformMode, showGrid, isPreview, currentTime, useCameraTrack, selectObject, addObject, updateObject } = useEditorStore();
   const [dragging, setDragging] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const cameraRef = useRef<THREE.Camera | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = glCanvasRef.current;
+    if (!canvas) return;
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onRestored = () => setContextLost(false);
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+    };
+  }, []);
 
   const scene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
   const light = LIGHTING[scene.lightingPreset] ?? LIGHTING.studio;
@@ -219,8 +237,11 @@ export function Viewport3D() {
       <Canvas
         shadows={scene.shadows}
         dpr={dpr}
-        gl={{ preserveDrawingBuffer: true }}
+        gl={{ preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
         camera={{ position: [5.5, 4.2, 7.5], fov: 45 }}
+        onCreated={({ gl }) => {
+          glCanvasRef.current = gl.domElement;
+        }}
         onPointerMissed={() => !isPreview && selectObject(null)}
       >
         <color attach="background" args={[scene.backgroundColor || light.bgFallback]} />
@@ -273,6 +294,15 @@ export function Viewport3D() {
         <PlaybackAndCameraRig controlsRef={controlsRef} />
         <OrbitControls ref={controlsRef} makeDefault enabled={!dragging && !useCameraTrack} />
       </Canvas>
+
+      {contextLost && (
+        <div className="absolute inset-0 z-20 grid place-items-center bg-navy-950/85 p-4 text-center backdrop-blur-sm">
+          <div className="card max-w-sm p-4 text-xs text-slate-300">
+            <p className="font-semibold text-amber-300">3D WebGL Context Paused</p>
+            <p className="mt-1">Your browser reclaimed GPU memory temporarily. Restoring scene automatically…</p>
+          </div>
+        </div>
+      )}
 
       {dragOver && (
         <div className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center">

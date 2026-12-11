@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEditorStore } from '../lib/editorStore';
@@ -11,16 +11,24 @@ import { LeftAssetPanel } from '../components/editor/LeftAssetPanel';
 import { Viewport3D } from '../components/editor/Viewport3D';
 import { RightInspector } from '../components/editor/RightInspector';
 import { BottomTimelineBar } from '../components/editor/BottomTimelineBar';
-import { AIDirectorModal } from '../components/editor/AIDirectorModal';
-import { ExportModal } from '../components/editor/ExportModal';
 import { PromptCommandBar } from '../components/editor/PromptCommandBar';
+
+const AIDirectorModal = lazy(() =>
+  import('../components/editor/AIDirectorModal').then((m) => ({ default: m.AIDirectorModal })),
+);
+const ExportModal = lazy(() =>
+  import('../components/editor/ExportModal').then((m) => ({ default: m.ExportModal })),
+);
+const VersionHistoryModal = lazy(() =>
+  import('../components/editor/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
+);
 
 export default function EditorPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [modal, setModal] = useState<'ai' | 'export' | null>(null);
+  const [modal, setModal] = useState<'ai' | 'export' | 'history' | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'viewport' | 'assets' | 'inspector'>('viewport');
 
   const {
@@ -190,9 +198,13 @@ export default function EditorPage() {
 
       {!isPreview && <BottomTimelineBar />}
 
-      {modal === 'ai' && <AIDirectorModal onClose={() => setModal(null)} />}
-
-      {modal === 'export' && <ExportModal onClose={() => setModal(null)} />}
+      {modal && (
+        <Suspense fallback={null}>
+          {modal === 'ai' && <AIDirectorModal onClose={() => setModal(null)} />}
+          {modal === 'export' && <ExportModal onClose={() => setModal(null)} />}
+          {modal === 'history' && <VersionHistoryModal onClose={() => setModal(null)} />}
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, ChevronLeft, ChevronRight, Copy, Mic, Music, Pause, Play, Plus, Repeat, Scissors, Square, Subtitles, Trash2, Video, Volume2, VolumeX } from 'lucide-react';
+import { Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Mic, Music, Pause, Play, Plus, Repeat, Scissors, Square, Subtitles, Trash2, Video, Volume2, VolumeX } from 'lucide-react';
 import { useEditorStore } from '../../lib/editorStore';
 import { speakDialogueLine, stopSpeech } from '../../lib/voiceAndLipSync';
 
@@ -22,6 +22,8 @@ export function BottomTimelineBar() {
   const frameStep = 1 / fps;
 
   const [zoom, setZoom] = useState(50); // px per second
+  const [collapsed, setCollapsed] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
   const [selectedClip, setSelectedClip] = useState<SelectedClip>(null);
   const [muteDialogue, setMuteDialogue] = useState(false);
   const [muteAudio, setMuteAudio] = useState(false);
@@ -99,7 +101,7 @@ export function BottomTimelineBar() {
   };
 
   return (
-    <footer className="glass-bar flex h-52 shrink-0 flex-col border-t border-white/15 text-xs select-none">
+    <footer className={`glass-bar flex shrink-0 flex-col border-t border-white/15 text-xs select-none ${collapsed ? 'h-auto' : 'h-48 sm:h-52'}`}>
       {/* Transport & Scene Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5">
         <div className="flex items-center gap-1.5">
@@ -195,11 +197,20 @@ export function BottomTimelineBar() {
             Zoom
             <input type="range" min={20} max={120} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-16 accent-indigo-500" />
           </label>
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className="btn-secondary !px-2 !py-1 text-xs"
+            title={collapsed ? 'Expand Timeline' : 'Collapse Timeline'}
+            aria-label={collapsed ? 'Expand Timeline' : 'Collapse Timeline'}
+          >
+            {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
         </div>
       </div>
 
       {/* Selected Clip Quick-Editor Bar */}
-      {selectedClip && (
+      {!collapsed && selectedClip && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-navy-900/90 px-3 py-1 text-[11px]">
           <span className="font-medium text-accent-soft">
             Selected {selectedClip.kind} clip
@@ -307,9 +318,10 @@ export function BottomTimelineBar() {
       )}
 
       {/* Tracks + Scrubber */}
+      {!collapsed && (
       <div className="flex min-h-0 flex-1 overflow-auto">
         {/* Track Labels */}
-        <div className="w-40 shrink-0 border-r border-white/10 bg-navy-950/60">
+        <div className="w-28 shrink-0 border-r border-white/10 bg-navy-950/60 sm:w-40">
           <div className="h-6 border-b border-white/10 px-2 leading-6 text-[10px] uppercase tracking-wider text-slate-500">
             Tracks
           </div>
@@ -363,8 +375,17 @@ export function BottomTimelineBar() {
           <div ref={trackRef} style={{ width: trackWidth }} className="relative min-h-full">
             {/* Time Ruler */}
             <div
-              className="relative h-6 cursor-pointer border-b border-white/10 bg-navy-900/60"
-              onMouseDown={(e) => scrubFromClientX(e.clientX)}
+              className="relative h-6 cursor-pointer touch-none border-b border-white/10 bg-navy-900/60"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setScrubbing(true);
+                scrubFromClientX(e.clientX);
+              }}
+              onPointerMove={(e) => {
+                if (scrubbing) scrubFromClientX(e.clientX);
+              }}
+              onPointerUp={() => setScrubbing(false)}
+              onPointerCancel={() => setScrubbing(false)}
             >
               {Array.from({ length: Math.ceil(active.duration) + 1 }).map((_, sec) => (
                 <div
@@ -487,6 +508,7 @@ export function BottomTimelineBar() {
           </div>
         </div>
       </div>
+      )}
     </footer>
   );
 }
