@@ -16,6 +16,12 @@ const LIGHTING: Record<LightingPreset, { ambient: number; dir: number; dirColor:
   night: { ambient: 0.35, dir: 0.9, dirColor: '#93c5fd', bgFallback: '#020617' },
 };
 
+function CameraRefBridge({ cameraRef }: { cameraRef: React.MutableRefObject<THREE.Camera | null> }) {
+  const { camera } = useThree();
+  cameraRef.current = camera;
+  return null;
+}
+
 function PlaybackAndCameraRig({ controlsRef }: { controlsRef: React.RefObject<OrbitControlsImpl | null> }) {
   const { camera } = useThree();
   const isPlaying = useEditorStore((s) => s.isPlaying);
@@ -104,7 +110,7 @@ function SceneNode({
     >
       {obj.kind === 'character' && <ProceduralCharacter obj={obj} currentTime={currentTime} dialogueLines={dialogueLines} />}
       {obj.kind === 'environment' && <ProceduralEnvironment obj={obj} />}
-      {obj.kind === 'prop' && <ProceduralProp obj={obj} />}
+      {obj.kind === 'prop' && <ProceduralProp obj={obj} currentTime={currentTime} />}
       {obj.kind === 'light' && (
         <group>
           <pointLight color={obj.color} intensity={obj.intensity ?? 2} distance={15} />
@@ -151,9 +157,12 @@ function SceneNode({
 }
 
 export function Viewport3D() {
-  const { doc, selectedId, transformMode, showGrid, isPreview, currentTime, useCameraTrack, selectObject, updateObject } = useEditorStore();
+  const { doc, selectedId, transformMode, showGrid, isPreview, currentTime, useCameraTrack, selectObject, addObject, updateObject } = useEditorStore();
   const [dragging, setDragging] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const cameraRef = useRef<THREE.Camera | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const scene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
   const light = LIGHTING[scene.lightingPreset] ?? LIGHTING.studio;
@@ -161,8 +170,52 @@ export function Viewport3D() {
   const quality = doc.settings?.quality ?? 'high';
   const dpr: [number, number] = quality === 'low' ? [0.75, 0.75] : quality === 'medium' ? [1, 1] : [1, 1.5];
 
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const raw = e.dataTransfer.getData('application/x-videostudio-asset');
+    if (!raw) return;
+    try {
+      const payload = JSON.parse(raw) as Omit<SceneObject, 'id'>;
+      let dropPos: [number, number, number] = payload.position ?? [0, 0, 0];
+
+      if (cameraRef.current && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const ndcX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), cameraRef.current);
+        const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hit = new THREE.Vector3();
+        if (raycaster.ray.intersectPlane(groundPlane, hit)) {
+          dropPos = [
+            Number(Math.max(-25, Math.min(25, hit.x)).toFixed(2)),
+            0,
+            Number(Math.max(-25, Math.min(25, hit.z)).toFixed(2)),
+          ];
+        }
+      }
+
+      addObject({ ...payload, position: dropPos });
+    } catch {
+      // Ignore invalid drag payloads
+    }
+  };
+
   return (
-    <div className="relative h-full w-full select-none bg-navy-950">
+    <div
+      ref={containerRef}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('application/x-videostudio-asset')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!dragOver) setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDrop}
+      className={`relative h-full w-full select-none bg-navy-950 ${dragOver ? 'ring-2 ring-inset ring-accent-mint' : ''}`}
+    >
       <Canvas
         shadows={scene.shadows}
         dpr={dpr}
@@ -216,9 +269,18 @@ export function Viewport3D() {
           />
         ))}
 
+        <CameraRefBridge cameraRef={cameraRef} />
         <PlaybackAndCameraRig controlsRef={controlsRef} />
         <OrbitControls ref={controlsRef} makeDefault enabled={!dragging && !useCameraTrack} />
       </Canvas>
+
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center">
+          <span className="rounded-full border border-accent-mint/50 bg-navy-900/90 px-4 py-1.5 text-xs font-medium text-accent-mint shadow-lg backdrop-blur">
+            Drop anywhere on the 3D floor to place asset
+          </span>
+        </div>
+      )}
 
       {activeSubtitle && (
         <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 rounded-lg bg-black/75 px-4 py-1.5 text-center text-sm font-medium text-white shadow-lg backdrop-blur">

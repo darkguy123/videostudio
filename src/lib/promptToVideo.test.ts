@@ -61,4 +61,30 @@ describe('promptToVideo & natural commands', () => {
     expect(updated.dialogueLines?.some((d) => d.text === 'Stay healthy everyone!')).toBe(true);
     expect(updated.cameraKeyframes?.some((k) => k.preset === 'closeup')).toBe(true);
   });
+
+  it('auto-adds driving cars, plants, and terrain from prompts and natural commands', () => {
+    const script = generateScriptFromPrompt('A city street with a driving car and park trees on a hill', { sceneCount: 1 });
+    const doc = buildProjectFromPromptScript(script);
+    const objs = doc.scenes[0].objects;
+    expect(objs.some((o) => o.preset === 'car' && o.proceduralPose === 'drive')).toBe(true);
+    expect(objs.some((o) => o.preset === 'tree')).toBe(true);
+    expect(objs.some((o) => o.preset === 'hill')).toBe(true);
+
+    useEditorStore.getState().initProject('p-veh', 'Vehicle Test', doc);
+    const s = useEditorStore.getState();
+    const res = executeNaturalCommand('Add a palm tree', {
+      activeScene: s.doc.scenes[0],
+      currentTime: 0,
+      selectedId: null,
+      addObject: s.addObject,
+      updateObject: s.updateObject,
+      updateActiveScene: s.updateActiveScene,
+      addDialogueLine: s.addDialogueLine,
+      addSubtitle: s.addSubtitle,
+      addCameraKeyframe: s.addCameraKeyframe,
+      setUseCameraTrack: s.setUseCameraTrack,
+    });
+    expect(res.ok).toBe(true);
+    expect(useEditorStore.getState().doc.scenes[0].objects.some((o) => o.preset === 'palm')).toBe(true);
+  });
 });

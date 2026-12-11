@@ -1,14 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Cloud, Copy, Database, Download, HardDrive, KeyRound, Lock, LogOut, ShieldAlert, Trash2, Wifi } from 'lucide-react';
+import { Check, Cloud, Coins, Copy, Database, Download, HardDrive, KeyRound, Lock, LogOut, ShieldAlert, Trash2, Video, Wifi } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
 import { getAaPanelConfig, saveAaPanelConfig, testAaPanelHealth } from '../lib/aapanelStorage';
+import { addCreditsToUser, ADMIN_EMAIL, ADMIN_SESSION_KEY, listAllLocalWallets, type PlanId } from '../lib/credits';
 import { Logo } from '../components/Logo';
 
 const ADMIN_USER = 'Admin';
 const ADMIN_PASS = 'Amadarkguy123456789';
-const ADMIN_SESSION_KEY = 'ces_admin_authenticated';
 
 const CF_STORAGE_KEY = 'ces_cf_config';
 const CF_TOKEN_SESSION_KEY = 'ces_cf_api_token_session';
@@ -64,6 +64,11 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
   const [testingAa, setTestingAa] = useState(false);
 
   const [copied, setCopied] = useState<'env' | 'wrangler' | null>(null);
+  const [grantEmail, setGrantEmail] = useState('');
+  const [grantAmount, setGrantAmount] = useState(500);
+  const [grantPlan, setGrantPlan] = useState<PlanId>('starter');
+  const [grantMsg, setGrantMsg] = useState<string | null>(null);
+  const [wallets, setWallets] = useState(() => listAllLocalWallets());
 
   const envLocalText = [
     '# Local environment configuration (gitignored - never commit)',
@@ -183,14 +188,24 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
 
   const handleAdminLogin = (e: FormEvent) => {
     e.preventDefault();
-    if (loginUser.trim() === ADMIN_USER && loginPass === ADMIN_PASS) {
+    const u = loginUser.trim();
+    if ((u === ADMIN_USER || u.toLowerCase() === ADMIN_EMAIL) && loginPass === ADMIN_PASS) {
       window.sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
       setUnlocked(true);
       setLoginError(null);
       setLoginPass('');
     } else {
-      setLoginError('Invalid Admin username or password.');
+      setLoginError('Invalid Admin username/email or password.');
     }
+  };
+
+  const handleGrantCredits = async (e: FormEvent) => {
+    e.preventDefault();
+    const email = grantEmail.trim();
+    if (!email) return;
+    const updated = await addCreditsToUser(email, grantAmount, grantPlan);
+    setWallets(listAllLocalWallets());
+    setGrantMsg(`Granted ${grantAmount} credits to ${email} (new balance: ${updated.credits}).`);
   };
 
   const lockAdmin = () => {
@@ -227,13 +242,13 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
                 </p>
               )}
               <div>
-                <label className="label" htmlFor="admin-user">Username</label>
+                <label className="label" htmlFor="admin-user">Username or Admin Email</label>
                 <input
                   id="admin-user"
                   type="text"
                   required
                   autoComplete="username"
-                  placeholder="Admin"
+                  placeholder="Admin or valentinoboss18@gmail.com"
                   className="input"
                   value={loginUser}
                   onChange={(e) => setLoginUser(e.target.value)}
@@ -275,7 +290,9 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
           <div className="flex items-center justify-between border-b border-white/10 pb-4">
             <Logo />
             <div className="flex gap-2">
-              {sbConfig.configured && <Link to="/app" className="btn-primary !py-1.5">Open Studio</Link>}
+              <Link to="/app" className="btn-primary !py-1.5">
+                <Video size={14} /> Enter 3D Studio &amp; Make Videos
+              </Link>
               <Link to="/login" className="btn-secondary !py-1.5">Back to Login</Link>
               <button type="button" onClick={lockAdmin} className="btn-secondary !py-1.5">
                 <LogOut size={14} /> Lock
@@ -288,15 +305,89 @@ export default function AdminPage({ standalone = false }: { standalone?: boolean
           <div>
             <h1 className="text-2xl font-bold text-white">Admin &amp; Live Credentials</h1>
             <p className="mt-1 text-sm text-slate-300">
-              Update Supabase &amp; Cloudflare Pages credentials live, or export <code className="text-accent-soft">.env.local</code> for local builds and CI.
+              Admin (<code className="text-accent-mint">{ADMIN_EMAIL}</code>) has <strong>unlimited credits</strong> to create and export videos.
             </p>
           </div>
-          {!standalone && (
-            <button type="button" onClick={lockAdmin} className="btn-secondary !py-1.5 text-xs">
-              <LogOut size={14} /> Lock Admin
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <Link to="/app" className="btn-primary !py-1.5 text-xs">
+              <Video size={14} /> Enter 3D Studio
+            </Link>
+            {!standalone && (
+              <button type="button" onClick={lockAdmin} className="btn-secondary !py-1.5 text-xs">
+                <LogOut size={14} /> Lock Admin
+              </button>
+            )}
+          </div>
         </div>
+
+        <section className="card p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Coins size={18} className="text-amber-300" />
+            <h2 className="text-lg font-semibold text-white">User Credits Manager (Grant Credits)</h2>
+          </div>
+          <p className="text-xs text-slate-400">
+            Give export credits to any user by email. Exporting a 30s video costs 100 credits; Admin has unlimited credits.
+          </p>
+          <form onSubmit={handleGrantCredits} className="grid gap-3 sm:grid-cols-4">
+            <input
+              type="email"
+              required
+              placeholder="user@example.com"
+              value={grantEmail}
+              onChange={(e) => setGrantEmail(e.target.value)}
+              className="input sm:col-span-2 !py-1.5 text-xs"
+            />
+            <input
+              type="number"
+              min={1}
+              step={50}
+              value={grantAmount}
+              onChange={(e) => setGrantAmount(Number(e.target.value) || 0)}
+              className="input !py-1.5 text-xs"
+            />
+            <select
+              value={grantPlan}
+              onChange={(e) => setGrantPlan(e.target.value as PlanId)}
+              className="input !py-1.5 text-xs"
+            >
+              <option value="free">Free</option>
+              <option value="starter">Starter</option>
+              <option value="basic">Basic</option>
+              <option value="enterprise">Enterprise</option>
+            </select>
+            <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {[100, 500, 600, 2000, 5000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setGrantAmount(amt)}
+                    className="rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:border-accent"
+                  >
+                    +{amt}
+                  </button>
+                ))}
+              </div>
+              <button type="submit" className="btn-primary !py-1.5 text-xs">
+                Grant Credits to User
+              </button>
+            </div>
+          </form>
+          {grantMsg && <p className="rounded-lg bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">{grantMsg}</p>}
+          {wallets.length > 0 && (
+            <div className="space-y-1 pt-2 border-t border-white/10">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">User Credit Wallets</p>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {wallets.map((w) => (
+                  <div key={w.key} className="flex items-center justify-between rounded-lg bg-navy-900/70 px-3 py-1.5 text-xs">
+                    <span className="truncate text-slate-200">{w.key}</span>
+                    <span className="font-semibold text-amber-300">{w.credits.toLocaleString()} ({w.plan})</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
 
         <div className="card border-amber-400/30 p-4 text-sm text-amber-100 flex gap-3">
           <ShieldAlert size={20} className="mt-0.5 shrink-0 text-amber-300" />

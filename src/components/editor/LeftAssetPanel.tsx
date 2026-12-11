@@ -1,10 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { Boxes, Building2, Eye, EyeOff, Layers, Lock, Trash2, Unlock, Upload, User } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Boxes, Building2, DownloadCloud, Eye, EyeOff, Globe, Layers, Lock, Trash2, Unlock, Upload, User } from 'lucide-react';
 import { useEditorStore } from '../../lib/editorStore';
-import type { CharacterConfig, CharacterPreset, EnvironmentPreset, PropPreset } from '../../lib/editorTypes';
+import type { CharacterConfig, CharacterPreset, EnvironmentPreset, PropPreset, SceneObject } from '../../lib/editorTypes';
 import { listCharactersLocal } from '../../lib/studioDb';
 import { CHARACTER_LIBRARY } from '../../lib/characterLibrary';
-import { uploadFileToAaPanel } from '../../lib/aapanelStorage';
+import {
+  getAaPanelConfig,
+  listAaPanelLibraryFiles,
+  uploadFileToAaPanel,
+  type AaPanelFileEntry,
+} from '../../lib/aapanelStorage';
+import {
+  fetchGitHubRepoModels,
+  GITHUB_3D_CATALOG,
+  importCatalogToAaPanelLibrary,
+  type GitHub3DAsset,
+  type LibraryCategory,
+} from '../../lib/githubAssetLibrary';
 import { useAuth } from '../../lib/auth';
 import { inspectGLBFile } from './ImportedGLBModel';
 
@@ -38,23 +50,47 @@ const ENVIRONMENTS: { preset: EnvironmentPreset; label: string; color: string }[
   { preset: 'interior_room', label: 'Interior Room', color: '#cbd5e1' },
 ];
 
-const PROPS: { preset: PropPreset; label: string; color: string }[] = [
+const PROPS: { preset: PropPreset; label: string; color: string; drive?: boolean }[] = [
+  { preset: 'car', label: 'Driving Car (Animated)', color: '#ef4444', drive: true },
+  { preset: 'car', label: 'Parked Car', color: '#3b82f6' },
+  { preset: 'tree', label: 'Park Tree', color: '#16a34a' },
+  { preset: 'palm', label: 'Palm Tree', color: '#22c55e' },
+  { preset: 'bush', label: 'Garden Bush', color: '#15803d' },
+  { preset: 'hill', label: 'Terrain Hill', color: '#4d7c0f' },
+  { preset: 'road_segment', label: 'Road Segment', color: '#475569' },
   { preset: 'desk', label: 'Office Desk', color: '#b45309' },
   { preset: 'chair', label: 'Office Chair', color: '#3b82f6' },
-  { preset: 'car', label: 'Cartoon Car', color: '#ef4444' },
-  { preset: 'tree', label: 'Park Tree', color: '#16a34a' },
   { preset: 'streetlamp', label: 'Street Lamp', color: '#fde047' },
   { preset: 'monitor', label: 'Display Screen', color: '#38bdf8' },
   { preset: 'crate', label: 'Parcel / Crate', color: '#d97706' },
 ];
 
-type Tab = 'characters' | 'environments' | 'props' | 'scene';
+type Tab = 'characters' | 'library' | 'environments' | 'props' | 'scene';
+
+const LIB_CATEGORIES: ('All' | LibraryCategory)[] = ['All', 'Characters', 'Vehicles', 'Plants', 'Terrain', 'Buildings', 'Objects'];
+
+function makeDragProps(payload: Omit<SceneObject, 'id'>) {
+  return {
+    draggable: true as const,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData('application/x-videostudio-asset', JSON.stringify(payload));
+      e.dataTransfer.effectAllowed = 'copy';
+    },
+    title: 'Click to add or drag & drop anywhere onto 3D scene',
+  };
+}
 
 export function LeftAssetPanel() {
   const [tab, setTab] = useState<Tab>('characters');
   const [importErr, setImportErr] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [customChars, setCustomChars] = useState<CharacterConfig[]>([]);
+  const [libCategory, setLibCategory] = useState<'All' | LibraryCategory>('All');
+  const [libAssets, setLibAssets] = useState<GitHub3DAsset[]>(GITHUB_3D_CATALOG);
+  const [aaLibFiles, setAaLibFiles] = useState<AaPanelFileEntry[]>([]);
+  const [repoInput, setRepoInput] = useState('KhronosGroup/glTF-Sample-Assets');
+  const [libStatus, setLibStatus] = useState<string | null>(null);
+  const [libBusy, setLibBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { user } = useAuth();
@@ -63,7 +99,55 @@ export function LeftAssetPanel() {
 
   useEffect(() => {
     listCharactersLocal().then(setCustomChars);
+    if (getAaPanelConfig().configured) {
+      listAaPanelLibraryFiles().then(setAaLibFiles).catch(() => {});
+    }
   }, []);
+
+  const filteredLib = useMemo(
+    () => libAssets.filter((a) => libCategory === 'All' || a.category === libCategory),
+    [libAssets, libCategory],
+  );
+
+  const handleScanRepo = async () => {
+    setLibBusy(true);
+    setLibStatus(null);
+    try {
+      const found = await fetchGitHubRepoModels(repoInput);
+      setLibAssets((prev) => {
+        const seen = new Set(prev.map((p) => p.glbUrl));
+        return [...found.filter((f) => !seen.has(f.glbUrl)), ...prev];
+      });
+      setLibStatus(`Found ${found.length} GLB model(s) from ${repoInput}.`);
+    } catch (e) {
+      setLibStatus(e instanceof Error ? e.message : 'GitHub repo scan failed.');
+    } finally {
+      setLibBusy(false);
+    }
+  };
+
+  const handleImportAllToAaPanel = async () => {
+    setLibBusy(true);
+    setLibStatus('Importing 3D assets to aaPanel /library…');
+    try {
+      const res = await importCatalogToAaPanelLibrary(filteredLib, (done, total, name) => {
+        setLibStatus(`Saving ${done}/${total}: ${name}`);
+      });
+      setLibAssets((prev) =>
+        prev.map((a) => (res.urls[a.id] ? { ...a, glbUrl: res.urls[a.id] } : a)),
+      );
+      if (getAaPanelConfig().configured) {
+        listAaPanelLibraryFiles().then(setAaLibFiles).catch(() => {});
+      }
+      setLibStatus(
+        res.imported > 0
+          ? `Saved ${res.imported} asset(s) to aaPanel /library folder.`
+          : 'aaPanel not configured — using direct GitHub CDN URLs.',
+      );
+    } finally {
+      setLibBusy(false);
+    }
+  };
 
   const handleGLB = async (file: File) => {
     setImportErr(null);
@@ -96,14 +180,15 @@ export function LeftAssetPanel() {
 
   const tabs: { id: Tab; label: string; icon: typeof User }[] = [
     { id: 'characters', label: 'Chars', icon: User },
+    { id: 'library', label: '3D Lib', icon: Globe },
     { id: 'environments', label: 'World', icon: Building2 },
     { id: 'props', label: 'Props', icon: Boxes },
     { id: 'scene', label: 'Layers', icon: Layers },
   ];
 
   return (
-    <aside className="glass-bar flex h-full w-64 shrink-0 flex-col border-r border-white/15">
-      <div className="grid grid-cols-4 border-b border-white/10">
+    <aside className="glass-bar flex h-full w-full shrink-0 flex-col border-r border-white/15 lg:w-64">
+      <div className="grid grid-cols-5 border-b border-white/10">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -180,36 +265,38 @@ export function LeftAssetPanel() {
             )}
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Rigged 3D Character Library</p>
             <div className="grid grid-cols-1 gap-1.5">
-              {CHARACTER_LIBRARY.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() =>
-                    addObject({
-                      name: item.config.name,
-                      kind: 'character',
-                      preset: item.config.gender === 'female' ? 'female' : 'male',
-                      position: [0, 0, 0],
-                      rotation: [0, 0, 0],
-                      scale: [1, 1, 1],
-                      color: item.config.outfitColor,
-                      secondaryColor: item.config.skinTone,
-                      metalness: 0.05,
-                      roughness: 0.65,
-                      visible: true,
-                      locked: false,
-                      rigged: true,
-                      proceduralPose: 'idle',
-                      characterConfig: { id: crypto.randomUUID(), ...item.config },
-                      parentId: null,
-                    })
-                  }
-                  className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-2.5 py-2 text-left text-xs text-slate-200 hover:border-accent"
-                >
-                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: item.config.outfitColor }} />
-                  <span className="truncate">{item.config.name}</span>
-                </button>
-              ))}
+              {CHARACTER_LIBRARY.map((item) => {
+                const payload: Omit<SceneObject, 'id'> = {
+                  name: item.config.name,
+                  kind: 'character',
+                  preset: item.config.gender === 'female' ? 'female' : 'male',
+                  position: [0, 0, 0],
+                  rotation: [0, 0, 0],
+                  scale: [1, 1, 1],
+                  color: item.config.outfitColor,
+                  secondaryColor: item.config.skinTone,
+                  metalness: 0.05,
+                  roughness: 0.65,
+                  visible: true,
+                  locked: false,
+                  rigged: true,
+                  proceduralPose: 'idle',
+                  characterConfig: { id: crypto.randomUUID(), ...item.config },
+                  parentId: null,
+                };
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    {...makeDragProps(payload)}
+                    onClick={() => addObject(payload)}
+                    className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-2.5 py-2 text-left text-xs text-slate-200 hover:border-accent"
+                  >
+                    <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: item.config.outfitColor }} />
+                    <span className="truncate">{item.config.name}</span>
+                  </button>
+                );
+              })}
             </div>
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Procedural Cartoon Characters</p>
             <div className="grid grid-cols-1 gap-1.5">
@@ -245,68 +332,188 @@ export function LeftAssetPanel() {
           </>
         )}
 
+        {tab === 'library' && (
+          <div className="space-y-2.5">
+            <p className="text-[11px] text-slate-400">
+              Drag &amp; drop any 3D asset onto the viewport or click to add.
+            </p>
+            <div className="flex gap-1">
+              <input
+                value={repoInput}
+                onChange={(e) => setRepoInput(e.target.value)}
+                placeholder="owner/repo or GitHub URL"
+                className="input !py-1 text-[11px]"
+              />
+              <button
+                type="button"
+                disabled={libBusy}
+                onClick={handleScanRepo}
+                className="btn-secondary shrink-0 !px-2 !py-1 text-[11px]"
+              >
+                Scan
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={libBusy}
+              onClick={handleImportAllToAaPanel}
+              className="btn-primary w-full justify-center !py-1.5 text-[11px]"
+            >
+              <DownloadCloud size={13} /> Save Filtered to aaPanel /library
+            </button>
+            {libStatus && <p className="rounded bg-white/5 p-1.5 text-[11px] text-accent-mint">{libStatus}</p>}
+            <div className="flex flex-wrap gap-1">
+              {LIB_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setLibCategory(cat)}
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${libCategory === cat ? 'bg-accent text-white' : 'bg-white/5 text-slate-400 hover:text-white'}`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {filteredLib.map((asset) => {
+                const payload: Omit<SceneObject, 'id'> = {
+                  name: asset.name,
+                  kind: 'imported',
+                  position: [0, 0, 0],
+                  rotation: [0, 0, 0],
+                  scale: asset.defaultScale ?? [1, 1, 1],
+                  color: '#ffffff',
+                  metalness: 0.1,
+                  roughness: 0.6,
+                  visible: true,
+                  locked: false,
+                  rigged: asset.rigged,
+                  modelUrl: asset.glbUrl,
+                  parentId: null,
+                };
+                return (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    {...makeDragProps(payload)}
+                    onClick={() => addObject(payload)}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-2.5 py-1.5 text-left text-xs text-slate-200 hover:border-accent"
+                  >
+                    <span className="truncate">{asset.name}</span>
+                    <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-400">
+                      {asset.category}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {aaLibFiles.length > 0 && (
+              <>
+                <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-accent-mint">
+                  aaPanel /library ({aaLibFiles.length})
+                </p>
+                <div className="grid grid-cols-1 gap-1">
+                  {aaLibFiles.map((f) => {
+                    const payload: Omit<SceneObject, 'id'> = {
+                      name: f.name.replace(/\.(glb|gltf)$/i, ''),
+                      kind: 'imported',
+                      position: [0, 0, 0],
+                      rotation: [0, 0, 0],
+                      scale: [1, 1, 1],
+                      color: '#ffffff',
+                      metalness: 0.1,
+                      roughness: 0.6,
+                      visible: true,
+                      locked: false,
+                      rigged: false,
+                      modelUrl: f.url,
+                      parentId: null,
+                    };
+                    return (
+                      <button
+                        key={f.path}
+                        type="button"
+                        {...makeDragProps(payload)}
+                        onClick={() => addObject(payload)}
+                        className="truncate rounded border border-emerald-400/20 bg-emerald-500/10 px-2 py-1 text-left text-[11px] text-emerald-200 hover:border-emerald-400"
+                      >
+                        {f.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {tab === 'environments' && (
           <div className="grid grid-cols-1 gap-1.5">
-            {ENVIRONMENTS.map((env) => (
-              <button
-                key={env.preset}
-                type="button"
-                onClick={() =>
-                  addObject({
-                    name: env.label,
-                    kind: 'environment',
-                    preset: env.preset,
-                    position: [0, 0, -4],
-                    rotation: [0, 0, 0],
-                    scale: [1, 1, 1],
-                    color: env.color,
-                    secondaryColor: '#1e293b',
-                    metalness: 0.1,
-                    roughness: 0.6,
-                    visible: true,
-                    locked: false,
-                    rigged: false,
-                    parentId: null,
-                  })
-                }
-                className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-accent/60 hover:bg-navy-800"
-              >
-                <span className="h-3 w-3 rounded shrink-0" style={{ backgroundColor: env.color }} />
-                {env.label}
-              </button>
-            ))}
+            {ENVIRONMENTS.map((env) => {
+              const payload: Omit<SceneObject, 'id'> = {
+                name: env.label,
+                kind: 'environment',
+                preset: env.preset,
+                position: [0, 0, -4],
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                color: env.color,
+                secondaryColor: '#1e293b',
+                metalness: 0.1,
+                roughness: 0.6,
+                visible: true,
+                locked: false,
+                rigged: false,
+                parentId: null,
+              };
+              return (
+                <button
+                  key={env.preset}
+                  type="button"
+                  {...makeDragProps(payload)}
+                  onClick={() => addObject(payload)}
+                  className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-accent/60 hover:bg-navy-800"
+                >
+                  <span className="h-3 w-3 rounded shrink-0" style={{ backgroundColor: env.color }} />
+                  {env.label}
+                </button>
+              );
+            })}
           </div>
         )}
 
         {tab === 'props' && (
           <div className="grid grid-cols-1 gap-1.5">
-            {PROPS.map((p) => (
-              <button
-                key={p.preset}
-                type="button"
-                onClick={() =>
-                  addObject({
-                    name: p.label,
-                    kind: 'prop',
-                    preset: p.preset,
-                    position: [1.5, 0, 0],
-                    rotation: [0, 0, 0],
-                    scale: [1, 1, 1],
-                    color: p.color,
-                    metalness: 0.1,
-                    roughness: 0.6,
-                    visible: true,
-                    locked: false,
-                    rigged: false,
-                    parentId: null,
-                  })
-                }
-                className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-accent/60 hover:bg-navy-800"
-              >
-                <span className="h-3 w-3 rounded shrink-0" style={{ backgroundColor: p.color }} />
-                {p.label}
-              </button>
-            ))}
+            {PROPS.map((p, idx) => {
+              const payload: Omit<SceneObject, 'id'> = {
+                name: p.label,
+                kind: 'prop',
+                preset: p.preset,
+                position: [1.5, 0, 0],
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                color: p.color,
+                metalness: 0.1,
+                roughness: 0.6,
+                visible: true,
+                locked: false,
+                rigged: false,
+                proceduralPose: p.drive ? 'drive' : undefined,
+                parentId: null,
+              };
+              return (
+                <button
+                  key={`${p.preset}-${idx}`}
+                  type="button"
+                  {...makeDragProps(payload)}
+                  onClick={() => addObject(payload)}
+                  className="flex items-center gap-2 rounded-lg border border-white/10 bg-navy-800/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-accent/60 hover:bg-navy-800"
+                >
+                  <span className="h-3 w-3 rounded shrink-0" style={{ backgroundColor: p.color }} />
+                  {p.label}
+                </button>
+              );
+            })}
             <button
               type="button"
               onClick={() =>

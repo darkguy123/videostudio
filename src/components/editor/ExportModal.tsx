@@ -1,9 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Film, Loader2, X } from 'lucide-react';
+import { Coins, Download, Film, Loader2, Share2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useEditorStore } from '../../lib/editorStore';
 import { useAuth } from '../../lib/auth';
 import { uploadFileToAaPanel } from '../../lib/aapanelStorage';
+import { buildExportAudioPlan, type ScheduledAudioCue } from '../../lib/exportAudio';
+import {
+  calculateExportCredits,
+  CREDIT_TOPUP_PACK,
+  deductExportCredits,
+  fetchUserCredits,
+  openPaystackCheckout,
+} from '../../lib/credits';
 import { updateProject } from '../../lib/projects';
+import { CompiledVideoPreviewModal } from './CompiledVideoPreviewModal';
 
 interface FormatOption {
   label: string;
@@ -69,7 +79,19 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
   const [statusText, setStatusText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [compiledBlob, setCompiledBlob] = useState<Blob | null>(null);
+  const [publicVideoUrl, setPublicVideoUrl] = useState<string | undefined>(undefined);
+  const [showPreviewPopup, setShowPreviewPopup] = useState(false);
   const [downloadExt, setDownloadExt] = useState<'webm' | 'mp4'>('webm');
+  const [creditBalance, setCreditBalance] = useState<number>(100);
+  const [unlimitedCredits, setUnlimitedCredits] = useState(false);
+
+  useEffect(() => {
+    fetchUserCredits(user?.email, user?.id).then((res) => {
+      setCreditBalance(res.credits);
+      setUnlimitedCredits(res.unlimited);
+    });
+  }, [user?.email, user?.id]);
 
   const cancelRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -87,9 +109,16 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
   const activeScene = doc.scenes.find((s) => s.id === doc.activeSceneId) ?? doc.scenes[0];
   const scenesToExport = scope === 'all' ? doc.scenes : [activeScene];
   const totalDuration = scenesToExport.reduce((sum, s) => sum + s.duration, 0);
+  const creditCost = calculateExportCredits(totalDuration);
+  const hasEnoughCredits = unlimitedCredits || creditBalance >= creditCost;
+  const audioPlan = useMemo(() => buildExportAudioPlan(scenesToExport), [scenesToExport]);
 
   const startExport = async () => {
     setError(null);
+    if (!hasEnoughCredits) {
+      setError(`You need ${creditCost} credits to export ${Math.ceil(totalDuration)}s of video (balance: ${creditBalance}).`);
+      return;
+    }
     if (downloadUrl) {
       URL.revokeObjectURL(downloadUrl);
       setDownloadUrl(null);
@@ -122,25 +151,25 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     compCanvas.height = height;
     const compCtx = compCanvas.getContext('2d');
 
-    // Optional Web Audio mixing for active scene audio tracks
+    // Web Audio mixing for all scheduled scene audio tracks & recorded/generated dialogue
     let audioCtx: AudioContext | null = null;
-    const audioEls: HTMLAudioElement[] = [];
+    const activeAudioCues: { cue: ScheduledAudioCue; el: HTMLAudioElement; started: boolean }[] = [];
     const videoStream = compCtx ? compCanvas.captureStream(fps) : canvas.captureStream(fps);
     const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
 
-    const firstAudioTracks = scenesToExport[0]?.audioTracks ?? [];
-    if (firstAudioTracks.length > 0 && typeof AudioContext !== 'undefined') {
+    if (audioPlan.cues.length > 0 && typeof AudioContext !== 'undefined') {
       try {
         audioCtx = new AudioContext();
         const dest = audioCtx.createMediaStreamDestination();
-        for (const item of firstAudioTracks) {
-          const el = new Audio(item.url);
+        for (const cue of audioPlan.cues) {
+          const el = new Audio(cue.url);
           el.crossOrigin = 'anonymous';
-          el.volume = Math.max(0, Math.min(1, item.volume));
+          el.loop = cue.loop;
+          el.volume = cue.volume;
           const src = audioCtx.createMediaElementSource(el);
           src.connect(dest);
           src.connect(audioCtx.destination);
-          audioEls.push(el);
+          activeAudioCues.push({ cue, el, started: false });
         }
         tracks.push(...dest.stream.getAudioTracks());
       } catch {
@@ -167,9 +196,6 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     });
 
     recorder.start(250);
-    audioEls.forEach((el) => {
-      el.play().catch(() => {});
-    });
 
     let elapsedTotal = 0;
     try {
@@ -193,6 +219,18 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
               return;
             }
             setCurrentTime(t);
+            const globalTime = elapsedTotal + t;
+            for (const item of activeAudioCues) {
+              if (globalTime >= item.cue.startAt && globalTime < item.cue.endAt) {
+                if (!item.started) {
+                  item.started = true;
+                  item.el.currentTime = Math.max(0, globalTime - item.cue.startAt);
+                  item.el.play().catch(() => {});
+                }
+              } else if (item.started && !item.el.paused) {
+                item.el.pause();
+              }
+            }
             if (compCtx && canvas.width > 0 && canvas.height > 0) {
               // Cover-crop WebGL canvas onto target aspect ratio & resolution
               const srcAspect = canvas.width / canvas.height;
@@ -247,7 +285,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         elapsedTotal += sc.duration;
       }
     } finally {
-      audioEls.forEach((el) => {
+      activeAudioCues.forEach(({ el }) => {
         el.pause();
         el.currentTime = 0;
       });
@@ -257,6 +295,8 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
       if (recorder.state === 'recording') {
         recorder.stop();
       }
+      combinedStream.getTracks().forEach((tr) => tr.stop());
+      videoStream.getTracks().forEach((tr) => tr.stop());
       setIsPreview(false);
       setIsPlaying(false);
       switchScene(prevSceneId);
@@ -273,14 +313,21 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
       const blob = await finished;
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
+      setCompiledBlob(blob);
       setProgress(100);
       const safeName = `${(projectTitle || 'cartoon-explainer').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()}.${fmt.ext}`;
       const uploaded = await uploadFileToAaPanel(blob, 'exported', user?.id ?? 'anonymous', safeName);
+      setPublicVideoUrl(uploaded.storedOn === 'aapanel' ? uploaded.url : undefined);
       setStatusText(
         uploaded.storedOn === 'aapanel'
           ? `Ready & saved to /${uploaded.path} (${(blob.size / (1024 * 1024)).toFixed(2)} MB)`
           : `Ready (${(blob.size / (1024 * 1024)).toFixed(2)} MB)`,
       );
+      setShowPreviewPopup(true);
+      if (!unlimitedCredits) {
+        const deducted = await deductExportCredits(user?.email, user?.id, creditCost);
+        setCreditBalance(deducted.remaining);
+      }
       if (projectId) {
         updateProject(projectId, { video_status: 'ready' }).catch(() => {});
       }
@@ -409,6 +456,52 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
+        {audioPlan.unrecordedDialogueCount > 0 && (
+          <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+            {audioPlan.unrecordedDialogueCount} dialogue line(s) use live Web Speech TTS without an audio file. Record or generate voice audio in the Voice panel to embed those voices in the exported video; subtitles and {audioPlan.cues.length} audio cue(s) will be included.
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-200">
+            <Coins size={15} className="text-amber-300" />
+            {unlimitedCredits ? (
+              <span><strong>Admin Unlimited Credits</strong> · Export cost: Free</span>
+            ) : (
+              <span>
+                Balance: <strong>{creditBalance}</strong> credits · Cost: <strong>{creditCost}</strong> credits (100 / 30s)
+              </span>
+            )}
+          </div>
+          {!unlimitedCredits && !hasEnoughCredits && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  openPaystackCheckout({
+                    email: user?.email ?? 'user@cartoonexplainer.studio',
+                    userId: user?.id,
+                    amountNgn: CREDIT_TOPUP_PACK.priceNgn,
+                    credits: CREDIT_TOPUP_PACK.credits,
+                    label: CREDIT_TOPUP_PACK.name,
+                    onSuccess: (nextBal) => {
+                      setCreditBalance(nextBal);
+                      setError(null);
+                    },
+                    onError: (msg) => setError(msg),
+                  })
+                }
+                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+              >
+                Buy 600 Credits (₦1,000)
+              </button>
+              <Link to="/app/billing" className="text-[11px] text-accent-soft underline">
+                Plans
+              </Link>
+            </div>
+          )}
+        </div>
+
         {(rendering || progress > 0) && (
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs text-slate-300">
@@ -430,14 +523,34 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         {downloadUrl && (
           <div className="space-y-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3">
             <video src={downloadUrl} controls className="aspect-video w-full rounded-lg bg-black" />
-            <a
-              href={downloadUrl}
-              download={safeFilename}
-              className="btn-primary w-full justify-center"
-            >
-              <Download size={16} /> Download {safeFilename}
-            </a>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <a
+                href={downloadUrl}
+                download={safeFilename}
+                className="btn-secondary w-full justify-center text-xs"
+              >
+                <Download size={15} /> Download {safeFilename}
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowPreviewPopup(true)}
+                className="btn-primary w-full justify-center text-xs"
+              >
+                <Share2 size={15} /> Preview &amp; Publish Social
+              </button>
+            </div>
           </div>
+        )}
+
+        {showPreviewPopup && downloadUrl && compiledBlob && (
+          <CompiledVideoPreviewModal
+            videoUrl={downloadUrl}
+            videoBlob={compiledBlob}
+            filename={safeFilename}
+            defaultTitle={projectTitle || 'Cartoon Explainer Video'}
+            publicVideoUrl={publicVideoUrl}
+            onClose={() => setShowPreviewPopup(false)}
+          />
         )}
 
         <div className="flex justify-end gap-2 pt-1">
@@ -455,7 +568,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={startExport}
-                disabled={formats.length === 0}
+                disabled={formats.length === 0 || !hasEnoughCredits}
                 className="btn-primary"
               >
                 {rendering ? <Loader2 size={16} className="animate-spin" /> : <Film size={16} />}

@@ -74,7 +74,7 @@ export function RightInspector() {
   };
 
   return (
-    <aside className="glass-bar flex h-full w-72 shrink-0 flex-col overflow-y-auto border-l border-white/15 p-4 space-y-5">
+    <aside className="glass-bar flex h-full w-full shrink-0 flex-col space-y-5 overflow-y-auto border-l border-white/15 p-4 lg:w-72">
       <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-navy-950/60 p-1">
         <button
           type="button"
@@ -192,7 +192,7 @@ export function RightInspector() {
           </div>
 
           {/* Character / Rigged Animation */}
-          {(selected.kind === 'character' || selected.kind === 'imported') && (
+          {(selected.kind === 'character' || selected.kind === 'imported' || (selected.kind === 'prop' && selected.preset === 'car')) && (
             <div className="space-y-2 border-t border-white/10 pt-4 text-xs">
               <h3 className="font-semibold uppercase tracking-wider text-slate-400">Character Animation</h3>
               {selected.rigged ? (
@@ -252,6 +252,17 @@ export function RightInspector() {
                       <option value="walk_bob">Procedural Walk Bob</option>
                       <option value="wave">Procedural Wave</option>
                       <option value="talk_bounce">Procedural Talk Bounce</option>
+                    </select>
+                  )}
+                  {selected.kind === 'prop' && selected.preset === 'car' && (
+                    <select
+                      aria-label="Vehicle animation"
+                      className="input !py-1.5 text-xs"
+                      value={selected.proceduralPose ?? 'none'}
+                      onChange={(e) => updateObject(selected.id, { proceduralPose: e.target.value as ProceduralPose })}
+                    >
+                      <option value="none">Parked (Static)</option>
+                      <option value="drive">Drive (Rolling Wheels &amp; Motion)</option>
                     </select>
                   )}
                 </div>

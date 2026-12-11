@@ -11,7 +11,7 @@ import InfoPage from './pages/InfoPage';
 import AdminPage from './pages/AdminPage';
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from './pages/AuthPages';
 import {
-  DashboardHome, DashboardLayout, ProjectsPage, SettingsPage, TemplatesPage, VideosPage,
+  BillingPage, DashboardHome, DashboardLayout, ProjectsPage, SettingsPage, TemplatesPage, VideosPage,
 } from './pages/Dashboard';
 
 const EditorPage = lazy(() => import('./pages/EditorPage'));
@@ -69,6 +69,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="editor" element={<EditorRedirect />} />
               <Route path="export" element={<LazyWrap><ExportManagerPage /></LazyWrap>} />
               <Route path="templates" element={<TemplatesPage />} />
+              <Route path="billing" element={<BillingPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="admin" element={<AdminPage />} />
             </Route>

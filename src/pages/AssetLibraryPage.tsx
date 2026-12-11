@@ -1,17 +1,30 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { Boxes, Copy, Eye, HardDrive, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react';
+import { Boxes, Copy, DownloadCloud, Eye, Globe, HardDrive, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { useEditorStore } from '../lib/editorStore';
 import { useAuth } from '../lib/auth';
-import { deleteAaPanelFile, getAaPanelConfig, listAaPanelFiles, uploadFileToAaPanel, type AaPanelFileEntry } from '../lib/aapanelStorage';
+import {
+  deleteAaPanelFile,
+  getAaPanelConfig,
+  listAaPanelFiles,
+  listAaPanelLibraryFiles,
+  uploadFileToAaPanel,
+  type AaPanelFileEntry,
+} from '../lib/aapanelStorage';
+import {
+  fetchGitHubRepoModels,
+  GITHUB_3D_CATALOG,
+  importCatalogToAaPanelLibrary,
+  type GitHub3DAsset,
+} from '../lib/githubAssetLibrary';
 import type { CharacterPreset, EnvironmentPreset, MaterialKind, ObjectKind, PropPreset, SceneObject } from '../lib/editorTypes';
 import { ImportErrorBoundary, ImportedGLBModel } from '../components/editor/ImportedGLBModel';
 import { ProceduralCharacter, ProceduralEnvironment, ProceduralProp } from '../components/editor/ProceduralAssets';
 
 import { inspectGLBFile } from '../components/editor/ImportedGLBModel';
 
-type AssetCategory = 'All' | 'Characters' | 'Vehicles' | 'Buildings' | 'Animals' | 'Objects' | 'Environments' | 'Materials';
+type AssetCategory = 'All' | 'Characters' | 'Vehicles' | 'Plants' | 'Terrain' | 'Buildings' | 'Animals' | 'Objects' | 'Environments' | 'Materials';
 
 interface CatalogAsset {
   id: string;
@@ -22,6 +35,23 @@ interface CatalogAsset {
   color: string;
   materialKind?: MaterialKind;
   license: string;
+  modelUrl?: string;
+  rigged?: boolean;
+  defaultScale?: [number, number, number];
+}
+
+function ghToCatalogAsset(a: GitHub3DAsset): CatalogAsset {
+  return {
+    id: a.id,
+    name: a.name,
+    category: a.category,
+    kind: 'imported',
+    color: '#38bdf8',
+    license: `${a.license} (${a.repo})`,
+    modelUrl: a.glbUrl,
+    rigged: a.rigged,
+    defaultScale: a.defaultScale,
+  };
 }
 
 const BUILTIN_CATALOG: CatalogAsset[] = [
@@ -67,22 +97,67 @@ const BUILTIN_CATALOG: CatalogAsset[] = [
   { id: 'm-water', name: 'Water', category: 'Materials', kind: 'prop', preset: 'crate', color: '#0284c7', materialKind: 'water', license: 'CC0' },
 ];
 
-const CATEGORIES: AssetCategory[] = ['All', 'Characters', 'Vehicles', 'Buildings', 'Animals', 'Objects', 'Environments', 'Materials'];
+const CATEGORIES: AssetCategory[] = ['All', 'Characters', 'Vehicles', 'Plants', 'Terrain', 'Buildings', 'Animals', 'Objects', 'Environments', 'Materials'];
 
 export default function AssetLibraryPage() {
   const { user } = useAuth();
   const { projectId, addObject } = useEditorStore();
-  const [assets, setAssets] = useState<CatalogAsset[]>(BUILTIN_CATALOG);
+  const [ghAssets, setGhAssets] = useState<GitHub3DAsset[]>(GITHUB_3D_CATALOG);
+  const [assets, setAssets] = useState<CatalogAsset[]>(() => [
+    ...GITHUB_3D_CATALOG.map(ghToCatalogAsset),
+    ...BUILTIN_CATALOG,
+  ]);
   const [category, setCategory] = useState<AssetCategory>('All');
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<(CatalogAsset & { modelUrl?: string }) | null>(null);
   const [aaFiles, setAaFiles] = useState<AaPanelFileEntry[]>([]);
+  const [aaLibFiles, setAaLibFiles] = useState<AaPanelFileEntry[]>([]);
+  const [repoInput, setRepoInput] = useState('KhronosGroup/glTF-Sample-Assets');
+  const [importingGh, setImportingGh] = useState(false);
   const aaConfigured = getAaPanelConfig().configured;
 
   const refreshAaFiles = () => {
     if (!aaConfigured) return;
     listAaPanelFiles(user?.id ?? 'anonymous').then(setAaFiles).catch(() => {});
+    listAaPanelLibraryFiles().then(setAaLibFiles).catch(() => {});
+  };
+
+  const handleScanGitHub = async () => {
+    setImportingGh(true);
+    setNotice(null);
+    try {
+      const found = await fetchGitHubRepoModels(repoInput);
+      setGhAssets((prev) => {
+        const seen = new Set(prev.map((p) => p.glbUrl));
+        const unique = found.filter((f) => !seen.has(f.glbUrl));
+        setAssets((curr) => [...unique.map(ghToCatalogAsset), ...curr]);
+        return [...unique, ...prev];
+      });
+      setNotice(`Scanned ${found.length} 3D GLB model(s) from ${repoInput}.`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'GitHub scan failed.');
+    } finally {
+      setImportingGh(false);
+    }
+  };
+
+  const handleSaveAllToAaPanelLibrary = async () => {
+    setImportingGh(true);
+    setNotice('Importing GitHub 3D assets into aaPanel /library…');
+    try {
+      const res = await importCatalogToAaPanelLibrary(ghAssets, (done, total, name) => {
+        setNotice(`Saving to aaPanel /library (${done}/${total}): ${name}`);
+      });
+      refreshAaFiles();
+      setNotice(
+        res.imported > 0
+          ? `Saved ${res.imported} 3D asset(s) to aaPanel /library folder.`
+          : 'aaPanel Storage not configured — assets remain ready via GitHub CDN.',
+      );
+    } finally {
+      setImportingGh(false);
+    }
   };
 
   useEffect(() => {
@@ -125,7 +200,7 @@ export default function AssetLibraryPage() {
       preset: a.preset,
       position: a.kind === 'environment' ? [0, 0, -4.5] : [0, 0, 0],
       rotation: [0, 0, 0],
-      scale: [1, 1, 1],
+      scale: a.defaultScale ?? [1, 1, 1],
       color: a.color,
       metalness: a.materialKind === 'metal' ? 0.85 : 0.1,
       roughness: a.materialKind === 'glass' ? 0.1 : 0.6,
@@ -168,6 +243,45 @@ export default function AssetLibraryPage() {
       {notice && (
         <div role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-4 py-2 text-sm text-emerald-200">
           {notice}
+        </div>
+      )}
+
+      <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="flex items-center gap-2 text-xs text-slate-300">
+          <Globe size={16} className="text-accent-soft" />
+          <span>Import 3D GLB assets from any GitHub repo &amp; save to aaPanel <code className="text-accent-mint">/library</code></span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={repoInput}
+            onChange={(e) => setRepoInput(e.target.value)}
+            placeholder="owner/repo or https://github.com/..."
+            className="input w-64 !py-1.5 text-xs"
+          />
+          <button type="button" disabled={importingGh} onClick={handleScanGitHub} className="btn-secondary !py-1.5 text-xs">
+            Scan GitHub Repo
+          </button>
+          <button type="button" disabled={importingGh} onClick={handleSaveAllToAaPanelLibrary} className="btn-primary !py-1.5 text-xs">
+            <DownloadCloud size={14} /> Save All to aaPanel /library
+          </button>
+        </div>
+      </div>
+
+      {aaLibFiles.length > 0 && (
+        <div className="card p-4 space-y-2">
+          <h2 className="text-sm font-semibold text-accent-mint">Saved in aaPanel /library ({aaLibFiles.length})</h2>
+          <div className="flex flex-wrap gap-2">
+            {aaLibFiles.map((f) => (
+              <button
+                key={f.path}
+                type="button"
+                onClick={() => addToScene({ id: f.path, name: f.name.replace(/\.(glb|gltf)$/i, ''), category: 'Objects', kind: 'imported', color: '#38bdf8', license: 'aaPanel', modelUrl: f.url })}
+                className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200 hover:border-emerald-400"
+              >
+                + {f.name}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -335,7 +449,7 @@ export default function AssetLibraryPage() {
                     preset: previewAsset.preset,
                     position: [0, 0, 0],
                     rotation: [0, 0, 0],
-                    scale: [1, 1, 1],
+                    scale: previewAsset.defaultScale ?? [1, 1, 1],
                     color: previewAsset.color,
                     metalness: previewAsset.materialKind === 'metal' ? 0.85 : 0.1,
                     roughness: previewAsset.materialKind === 'glass' ? 0.1 : 0.6,

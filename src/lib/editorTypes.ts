@@ -80,6 +80,7 @@ export type ProceduralPose =
   | 'fighting'
   | 'falling'
   | 'getting_up'
+  | 'drive'
   | 'walk_bob'
   | 'wave'
   | 'talk_bounce';
@@ -145,6 +146,10 @@ export type PropPreset =
   | 'chair'
   | 'car'
   | 'tree'
+  | 'palm'
+  | 'bush'
+  | 'hill'
+  | 'road_segment'
   | 'streetlamp'
   | 'monitor'
   | 'crate';

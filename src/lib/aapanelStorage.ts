@@ -1,4 +1,4 @@
-export type AaPanelFolder = 'models' | 'audio' | 'videos' | 'exported' | 'thumbnails' | 'misc';
+export type AaPanelFolder = 'models' | 'audio' | 'videos' | 'exported' | 'thumbnails' | 'library' | 'misc';
 
 const LS_URL_KEY = 'ces_aapanel_url';
 const SS_TOKEN_KEY = 'ces_aapanel_token';
@@ -130,6 +130,57 @@ export async function listAaPanelFiles(userId = 'anonymous'): Promise<AaPanelFil
 export async function listUserExportedMedia(userId = 'anonymous'): Promise<AaPanelFileEntry[]> {
   const all = await listAaPanelFiles(userId);
   return all.filter((f) => f.folder === 'exported');
+}
+
+export async function listAaPanelLibraryFiles(): Promise<AaPanelFileEntry[]> {
+  const cfg = getAaPanelConfig();
+  if (!cfg.configured) return [];
+  const headers: Record<string, string> = {};
+  if (cfg.token) headers['X-Storage-Token'] = cfg.token;
+  try {
+    const res = await fetch(`${cfg.url}/api/library`, { headers });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { files?: AaPanelFileEntry[] };
+    return data.files ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Downloads a remote 3D model (.glb/.gltf) from GitHub/CDN and saves it into the aaPanel `/library` folder.
+ * Falls back gracefully to the remote URL if aaPanel is unconfigured or fetch fails.
+ */
+export async function importRemoteAssetToAaPanelLibrary(
+  sourceUrl: string,
+  filename: string,
+  userId = 'library',
+): Promise<AaPanelUploadResult & { sourceUrl: string }> {
+  const cfg = getAaPanelConfig();
+  if (!cfg.configured) {
+    return {
+      url: sourceUrl,
+      path: `remote/${filename}`,
+      size: 0,
+      storedOn: 'local',
+      sourceUrl,
+    };
+  }
+  try {
+    const resp = await fetch(sourceUrl);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const uploaded = await uploadFileToAaPanel(blob, 'library', userId, filename);
+    return { ...uploaded, sourceUrl };
+  } catch {
+    return {
+      url: sourceUrl,
+      path: `remote/${filename}`,
+      size: 0,
+      storedOn: 'local',
+      sourceUrl,
+    };
+  }
 }
 
 export async function deleteAaPanelFile(relPath: string): Promise<boolean> {

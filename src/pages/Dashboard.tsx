@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FolderOpen, Film, User, Boxes, LayoutTemplate, Settings, LogOut,
   Plus, Loader2, Copy, Trash2, Pencil, Clapperboard, AlertTriangle, Check, ShieldCheck,
-  Layers, Activity, Mic, Music, Video, Download, History,
+  Layers, Activity, Mic, Music, Video, Download, History, Coins,
 } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { PromptVideoWizard } from '../components/PromptVideoWizard';
@@ -19,6 +19,14 @@ import {
 import { deleteAaPanelFile, listUserExportedMedia, type AaPanelFileEntry } from '../lib/aapanelStorage';
 import { generateStoryboardFromScript, storyboardToScenes } from '../lib/aiDirector';
 import { generateMouthFrames } from '../lib/voiceAndLipSync';
+import { getSocialAccounts, saveSocialAccount, SOCIAL_PLATFORMS } from '../lib/socialPublish';
+import {
+  ADMIN_SESSION_KEY,
+  CREDIT_TOPUP_PACK,
+  fetchUserCredits,
+  openPaystackCheckout,
+  PRICING_PLANS,
+} from '../lib/credits';
 
 const nav = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -33,6 +41,7 @@ const nav = [
   { to: '/app/export', label: 'Export Manager', icon: Download },
   { to: '/app/templates', label: 'Templates', icon: LayoutTemplate },
   { to: '/app/videos', label: 'My Videos', icon: Film },
+  { to: '/app/billing', label: 'Credits & Plans', icon: Coins },
   { to: '/app/settings', label: 'Settings', icon: Settings },
   { to: '/app/admin', label: 'Admin & Env', icon: ShieldCheck },
 ];
@@ -40,11 +49,33 @@ const nav = [
 export function DashboardLayout() {
   const { user } = useAuth();
   const go = useNavigate();
-  const logout = async () => { await supabase.auth.signOut(); go('/'); };
+  const [creditInfo, setCreditInfo] = useState<{ credits: number; unlimited: boolean }>({ credits: 100, unlimited: false });
+
+  useEffect(() => {
+    fetchUserCredits(user?.email, user?.id).then((res) => setCreditInfo({ credits: res.credits, unlimited: res.unlimited }));
+  }, [user?.email, user?.id]);
+
+  const logout = async () => {
+    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    await supabase.auth.signOut().catch(() => {});
+    go('/');
+  };
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="glass-bar border-b border-white/15 p-4 md:w-64 md:border-b-0 md:border-r">
         <Logo to="/app" />
+        <Link
+          to="/app/billing"
+          className="mt-4 flex items-center justify-between rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 hover:border-amber-400"
+        >
+          <span className="flex items-center gap-1.5 font-semibold">
+            <Coins size={14} className="text-amber-300" />
+            {creditInfo.unlimited ? 'Admin Unlimited' : `${creditInfo.credits.toLocaleString()} Credits`}
+          </span>
+          <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+            {creditInfo.unlimited ? 'PRO' : '+ Top Up'}
+          </span>
+        </Link>
         <nav className="mt-4 flex gap-1 overflow-x-auto md:mt-8 md:flex-col" aria-label="Dashboard">
           {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end}
@@ -506,6 +537,8 @@ export function SettingsPage() {
   const [name, setName] = useState('');
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [err, setErr] = useState<string>();
+  const [socialAccounts, setSocialAccounts] = useState(() => getSocialAccounts());
+  const [socialDrafts, setSocialDrafts] = useState<Record<string, { token: string; id: string }>>({});
   useEffect(() => {
     if (!user) return;
     supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle()
@@ -518,12 +551,194 @@ export function SettingsPage() {
     if (error) { setErr(error.message); setState('error'); } else setState('saved');
   };
   return (
-    <div className="mx-auto max-w-xl"><h1 className="mb-6 text-2xl font-bold text-white">Account Settings</h1>
+    <div className="mx-auto max-w-xl space-y-6"><h1 className="text-2xl font-bold text-white">Account Settings</h1>
       <div className="card space-y-4 p-6">
         <div><label className="label">Email</label><input className="input opacity-60" value={user?.email ?? ''} disabled /></div>
         <div><label className="label" htmlFor="dn">Display name</label><input id="dn" className="input" value={name} maxLength={60} onChange={(e) => { setName(e.target.value); setState('idle'); }} /></div>
         {state === 'error' && <p role="alert" className="text-sm text-red-300">{err}</p>}
         <button className="btn-primary" onClick={save} disabled={state === 'saving'}>{state === 'saving' ? <Loader2 size={16} className="animate-spin" /> : state === 'saved' ? <Check size={16} /> : null}{state === 'saved' ? 'Saved' : 'Save profile'}</button>
+      </div>
+
+      <div className="card space-y-4 p-6">
+        <div>
+          <h2 className="text-lg font-semibold text-white">Connected Social Accounts</h2>
+          <p className="text-xs text-slate-400">Connect OAuth tokens to publish compiled videos straight to YouTube Shorts, TikTok, Instagram, and Facebook.</p>
+        </div>
+        <div className="space-y-3">
+          {SOCIAL_PLATFORMS.map((p) => {
+            const connected = Boolean(socialAccounts[p.id]?.accessToken);
+            const draft = socialDrafts[p.id] ?? { token: '', id: socialAccounts[p.id]?.accountId ?? '' };
+            return (
+              <div key={p.id} className="rounded-xl border border-white/10 bg-navy-900/60 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-white">{p.label}</span>
+                  <span className={`text-xs ${connected ? 'text-emerald-300' : 'text-slate-400'}`}>
+                    {connected ? 'Connected' : 'Not connected'}
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    type="password"
+                    placeholder="OAuth Access Token"
+                    value={draft.token}
+                    onChange={(e) => setSocialDrafts((prev) => ({ ...prev, [p.id]: { ...draft, token: e.target.value } }))}
+                    className="input !py-1.5 text-xs"
+                  />
+                  <input
+                    placeholder={p.idLabel}
+                    value={draft.id}
+                    onChange={(e) => setSocialDrafts((prev) => ({ ...prev, [p.id]: { ...draft, id: e.target.value } }))}
+                    className="input !py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  {connected && (
+                    <button
+                      type="button"
+                      onClick={() => setSocialAccounts({ ...saveSocialAccount(p.id, null) })}
+                      className="btn-secondary !py-1 text-xs text-red-300"
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = saveSocialAccount(p.id, { accessToken: draft.token, accountId: draft.id });
+                      setSocialAccounts({ ...next });
+                    }}
+                    className="btn-primary !py-1 text-xs"
+                  >
+                    Save {p.shortLabel}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function BillingPage() {
+  const { user } = useAuth();
+  const [balance, setBalance] = useState(100);
+  const [unlimited, setUnlimited] = useState(false);
+  const [plan, setPlan] = useState('free');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const refresh = () => {
+    fetchUserCredits(user?.email, user?.id).then((res) => {
+      setBalance(res.credits);
+      setUnlimited(res.unlimited);
+      setPlan(res.plan);
+    });
+  };
+
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.email, user?.id]);
+
+  const handlePay = (opts: { amountNgn: number; credits: number; planId?: 'free' | 'starter' | 'basic' | 'enterprise'; label: string }) => {
+    setMsg(null);
+    openPaystackCheckout({
+      email: user?.email ?? 'user@cartoonexplainer.studio',
+      userId: user?.id,
+      amountNgn: opts.amountNgn,
+      credits: opts.credits,
+      planId: opts.planId,
+      label: opts.label,
+      onSuccess: (nextBal, ref) => {
+        setBalance(nextBal);
+        if (opts.planId) setPlan(opts.planId);
+        setMsg({ ok: true, text: `Payment successful (Ref: ${ref})! Added ${opts.credits.toLocaleString()} credits.` });
+      },
+      onError: (err) => setMsg({ ok: false, text: err }),
+    });
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Credits &amp; Pro Plans</h1>
+          <p className="text-sm text-slate-400">Exporting a 30-second video costs 100 credits. Pay securely with Paystack.</p>
+        </div>
+        <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-200">
+          {unlimited ? 'Admin: Unlimited Credits' : `Balance: ${balance.toLocaleString()} Credits (${plan.toUpperCase()})`}
+        </div>
+      </div>
+
+      {msg && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            msg.ok ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200' : 'border-red-400/30 bg-red-500/15 text-red-200'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      <div className="card flex flex-wrap items-center justify-between gap-4 border-amber-400/30 bg-amber-500/10 p-5">
+        <div>
+          <h2 className="text-base font-bold text-white">{CREDIT_TOPUP_PACK.name} — ₦{CREDIT_TOPUP_PACK.priceNgn.toLocaleString()}</h2>
+          <p className="text-xs text-slate-300">{CREDIT_TOPUP_PACK.description}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            handlePay({
+              amountNgn: CREDIT_TOPUP_PACK.priceNgn,
+              credits: CREDIT_TOPUP_PACK.credits,
+              label: CREDIT_TOPUP_PACK.name,
+            })
+          }
+          className="btn-primary text-xs"
+        >
+          Buy 600 Credits (₦1,000)
+        </button>
+      </div>
+
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        {PRICING_PLANS.map((p) => (
+          <div key={p.id} className={`card flex flex-col justify-between p-5 ${p.popular ? 'border-indigo-400/60 bg-indigo-950/30' : ''}`}>
+            <div>
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-white">{p.name}</h3>
+                {p.popular && <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white">Popular</span>}
+              </div>
+              <p className="mt-1 text-xs text-slate-400">{p.tagline}</p>
+              <p className="mt-4 text-2xl font-extrabold text-white">
+                {p.priceNgn === 0 ? 'Free' : `₦${p.priceNgn.toLocaleString()}`}
+              </p>
+              <p className="text-xs font-semibold text-emerald-300">{p.credits.toLocaleString()} credits</p>
+              <ul className="mt-4 space-y-1.5 text-xs text-slate-300">
+                {p.features.map((f) => (
+                  <li key={f} className="flex items-start gap-1.5">
+                    <Check size={13} className="mt-0.5 shrink-0 text-emerald-400" />
+                    <span>{f}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {p.priceNgn === 0 ? (
+              <span className="mt-5 block rounded-lg border border-white/10 py-2 text-center text-xs text-slate-400">
+                Included on Signup
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handlePay({ amountNgn: p.priceNgn, credits: p.credits, planId: p.id, label: `${p.name} Plan` })}
+                className="btn-primary mt-5 w-full justify-center text-xs"
+              >
+                Pay ₦{p.priceNgn.toLocaleString()} with Paystack
+              </button>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );

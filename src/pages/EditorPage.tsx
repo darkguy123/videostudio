@@ -21,6 +21,7 @@ export default function EditorPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [modal, setModal] = useState<'ai' | 'export' | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<'viewport' | 'assets' | 'inspector'>('viewport');
 
   const {
     initProject, projectId, projectTitle, doc, dirty, selectedId, isPreview, isPlaying,
@@ -150,12 +151,41 @@ export default function EditorPage() {
       <EditorToolbar onSave={handleSave} onOpenModal={setModal} />
       {!isPreview && <PromptCommandBar />}
 
+      {!isPreview && (
+        <div className="flex border-b border-white/10 bg-navy-900/90 px-2 py-1 lg:hidden">
+          {([
+            { id: 'viewport', label: '3D Viewport' },
+            { id: 'assets', label: 'Assets & Chars' },
+            { id: 'inspector', label: 'Inspector' },
+          ] as const).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMobilePanel(tab.id)}
+              className={`flex-1 rounded-md py-1 text-xs font-medium transition ${
+                mobilePanel === tab.id ? 'bg-accent text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1">
-        {!isPreview && <LeftAssetPanel />}
-        <main className="min-w-0 flex-1">
+        {!isPreview && (
+          <div className={`${mobilePanel === 'assets' ? 'flex w-full' : 'hidden'} lg:flex lg:w-auto`}>
+            <LeftAssetPanel />
+          </div>
+        )}
+        <main className={`${isPreview || mobilePanel === 'viewport' ? 'flex' : 'hidden'} min-w-0 flex-1 lg:flex`}>
           <Viewport3D />
         </main>
-        {!isPreview && <RightInspector />}
+        {!isPreview && (
+          <div className={`${mobilePanel === 'inspector' ? 'flex w-full' : 'hidden'} lg:flex lg:w-auto`}>
+            <RightInspector />
+          </div>
+        )}
       </div>
 
       {!isPreview && <BottomTimelineBar />}

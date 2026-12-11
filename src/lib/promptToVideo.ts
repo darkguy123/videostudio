@@ -1,5 +1,6 @@
 import { generateStoryboardFromScript, storyboardToScenes } from './aiDirector';
 import { findCharacterForRole } from './characterLibrary';
+import { GITHUB_3D_CATALOG } from './githubAssetLibrary';
 import type {
   AspectRatio,
   EnvironmentPreset,
@@ -146,11 +147,116 @@ export function buildProjectFromPromptScript(
       endTime: Number((dl.startTime + dl.duration).toFixed(2)),
     }));
 
+    const sceneText = `${sc.name} ${(sc.dialogueLines ?? []).map((d) => d.text).join(' ')} ${script}`.toLowerCase();
+    const hasCarCue = /(car|drive|driving|traffic|road|street|taxi|bus|highway|city)/.test(sceneText);
+    const hasPlantCue = /(tree|park|forest|nature|garden|outdoor|palm|bush|hospital|school)/.test(sceneText);
+    const hasTerrainCue = /(hill|mountain|terrain|village|countryside|park)/.test(sceneText);
+
+    const extraObjects: SceneObject[] = [];
+    if (hasCarCue) {
+      extraObjects.push(
+        {
+          id: crypto.randomUUID(),
+          name: 'Road Segment',
+          kind: 'prop',
+          preset: 'road_segment',
+          position: [0, 0, 2.8],
+          rotation: [0, 0, 0],
+          scale: [1.5, 1, 1],
+          color: '#475569',
+          metalness: 0.05,
+          roughness: 0.9,
+          visible: true,
+          locked: false,
+          rigged: false,
+          parentId: null,
+        },
+        {
+          id: crypto.randomUUID(),
+          name: 'Driving Car',
+          kind: 'prop',
+          preset: 'car',
+          position: [0, 0, 2.8],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+          color: '#ef4444',
+          metalness: 0.3,
+          roughness: 0.35,
+          visible: true,
+          locked: false,
+          rigged: false,
+          proceduralPose: 'drive',
+          parentId: null,
+        },
+      );
+    }
+    if (hasPlantCue) {
+      extraObjects.push(
+        {
+          id: crypto.randomUUID(),
+          name: sceneText.includes('palm') ? 'Palm Tree' : 'Park Tree',
+          kind: 'prop',
+          preset: sceneText.includes('palm') ? 'palm' : 'tree',
+          position: [-3.5, 0, -2.2],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+          color: '#22c55e',
+          metalness: 0.05,
+          roughness: 0.85,
+          visible: true,
+          locked: false,
+          rigged: false,
+          parentId: null,
+        },
+        {
+          id: crypto.randomUUID(),
+          name: 'Garden Bush',
+          kind: 'prop',
+          preset: 'bush',
+          position: [3.4, 0, -1.8],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+          color: '#15803d',
+          metalness: 0.05,
+          roughness: 0.9,
+          visible: true,
+          locked: false,
+          rigged: false,
+          parentId: null,
+        },
+      );
+    }
+    if (hasTerrainCue) {
+      extraObjects.push({
+        id: crypto.randomUUID(),
+        name: 'Terrain Hill',
+        kind: 'prop',
+        preset: 'hill',
+        position: [4.5, 0, -5.5],
+        rotation: [0, 0, 0],
+        scale: [1.2, 1, 1.2],
+        color: '#4d7c0f',
+        metalness: 0.02,
+        roughness: 0.95,
+        visible: true,
+        locked: false,
+        rigged: false,
+        parentId: null,
+      });
+    }
+
+    const poseFromPrompt = POSE_KEYWORDS.find(([kw]) => sceneText.includes(kw))?.[1];
+    const finalObjects = objects.map((o) =>
+      o.kind === 'character' && poseFromPrompt && o.proceduralPose === 'idle'
+        ? { ...o, proceduralPose: poseFromPrompt }
+        : o,
+    );
+
     return {
       ...sc,
       transition: 'fade',
       transitionDuration: 0.4,
-      objects,
+      objects: [...finalObjects, ...extraObjects],
       dialogueLines,
       subtitles,
     };
@@ -258,7 +364,7 @@ export function executeNaturalCommand(
     return { ok: true, summary: `Added dialogue + lip-sync for ${char?.name ?? speakerRaw}.` };
   }
 
-  // 2. Add character: "add <role>"
+  // 2. Add subtitle, vehicle, plant, terrain, GitHub 3D asset, or character: "add <item>"
   if (lower.startsWith('add ')) {
     const rest = cmd.slice(4).trim();
     if (lower.includes('subtitle')) {
@@ -270,6 +376,81 @@ export function executeNaturalCommand(
       });
       return { ok: true, summary: `Added subtitle "${text}".` };
     }
+
+    if (/(car|vehicle|sedan|taxi|bus)/.test(lower)) {
+      const isDriving = /(driv|mov|roll|go)/.test(lower);
+      store.addObject({
+        name: isDriving ? 'Driving Car' : 'City Car',
+        kind: 'prop',
+        preset: 'car',
+        position: [0, 0, 2],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        color: '#ef4444',
+        metalness: 0.3,
+        roughness: 0.35,
+        visible: true,
+        locked: false,
+        rigged: false,
+        proceduralPose: isDriving ? 'drive' : 'none',
+        parentId: null,
+      });
+      return { ok: true, summary: `Added ${isDriving ? 'animated driving car' : 'car'} to the scene.` };
+    }
+
+    if (/(palm|tree|bush|plant|hill|terrain|road)/.test(lower)) {
+      const preset = lower.includes('palm')
+        ? 'palm'
+        : lower.includes('bush') || lower.includes('plant')
+          ? 'bush'
+          : lower.includes('hill') || lower.includes('terrain')
+            ? 'hill'
+            : lower.includes('road')
+              ? 'road_segment'
+              : 'tree';
+      const label = preset.replace('_', ' ');
+      store.addObject({
+        name: label.charAt(0).toUpperCase() + label.slice(1),
+        kind: 'prop',
+        preset,
+        position: [2, 0, -1],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        color: preset === 'road_segment' ? '#475569' : '#22c55e',
+        metalness: 0.05,
+        roughness: 0.85,
+        visible: true,
+        locked: false,
+        rigged: false,
+        parentId: null,
+      });
+      return { ok: true, summary: `Added ${label} to the scene.` };
+    }
+
+    const ghMatch = GITHUB_3D_CATALOG.find(
+      (a) =>
+        lower.includes(a.name.toLowerCase()) ||
+        a.tags.some((t) => t.length > 3 && lower.includes(t)),
+    );
+    if (ghMatch && ghMatch.category !== 'Characters') {
+      store.addObject({
+        name: ghMatch.name,
+        kind: 'imported',
+        position: [0, 0, 1],
+        rotation: [0, 0, 0],
+        scale: ghMatch.defaultScale ?? [1, 1, 1],
+        color: '#ffffff',
+        metalness: 0.1,
+        roughness: 0.6,
+        visible: true,
+        locked: false,
+        rigged: ghMatch.rigged,
+        modelUrl: ghMatch.glbUrl,
+        parentId: null,
+      });
+      return { ok: true, summary: `Added 3D Library asset "${ghMatch.name}" to the scene.` };
+    }
+
     const cfg = findCharacterForRole(rest);
     const charCount = store.activeScene.objects.filter((o) => o.kind === 'character').length;
     const xPos = charCount === 0 ? 0 : charCount % 2 === 1 ? -1.4 : 1.4;
@@ -356,7 +537,16 @@ export function executeNaturalCommand(
     return { ok: true, summary: `Set scene duration to ${dur}s.` };
   }
 
-  // 7. Character animation: "make <char> wave/walk/sit/dance/..."
+  // 7. Vehicle drive animation: "make car drive" / "drive car"
+  if (lower.includes('drive') || lower.includes('driving')) {
+    const car = store.activeScene.objects.find((o) => o.kind === 'prop' && o.preset === 'car');
+    if (car) {
+      store.updateObject(car.id, { proceduralPose: 'drive' });
+      return { ok: true, summary: `Animated ${car.name} → drive (rolling wheels & motion).` };
+    }
+  }
+
+  // 8. Character animation: "make <char> wave/walk/sit/dance/..."
   const poseMatch = POSE_KEYWORDS.find(([kw]) => lower.includes(kw));
   if (poseMatch) {
     const chars = store.activeScene.objects.filter((o) => o.kind === 'character');

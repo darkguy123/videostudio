@@ -343,7 +343,7 @@ export function ProceduralEnvironment({ obj }: { obj: SceneObject }) {
   );
 }
 
-export function ProceduralProp({ obj }: { obj: SceneObject }) {
+export function ProceduralProp({ obj, currentTime = 0 }: { obj: SceneObject; currentTime?: number }) {
   const preset = (obj.preset ?? 'desk') as PropPreset;
   const c = obj.color;
 
@@ -371,16 +371,65 @@ export function ProceduralProp({ obj }: { obj: SceneObject }) {
           <mesh position={[0, 0.22, 0]} castShadow><cylinderGeometry args={[0.05, 0.25, 0.42, 12]} /><meshStandardMaterial color="#334155" /></mesh>
         </group>
       );
-    case 'car':
+    case 'car': {
+      const isDriving = obj.proceduralPose === 'drive';
+      const driveX = isDriving ? ((currentTime * 3) % 16) - 8 : 0;
+      const bounceY = isDriving ? Math.sin(currentTime * 18) * 0.015 : 0;
+      const wheelSpin = isDriving ? -currentTime * 10 : 0;
       return (
-        <group>
+        <group position={[driveX, bounceY, 0]}>
           <mesh position={[0, 0.45, 0]} castShadow receiveShadow><boxGeometry args={[2.2, 0.5, 1.1]} /><meshStandardMaterial color={c} roughness={0.35} metalness={0.3} /></mesh>
           <mesh position={[-0.1, 0.85, 0]} castShadow><boxGeometry args={[1.2, 0.4, 0.95]} /><meshStandardMaterial color="#e2e8f0" roughness={0.2} /></mesh>
+          <mesh position={[1.11, 0.45, -0.35]}><boxGeometry args={[0.04, 0.12, 0.2]} /><meshStandardMaterial color="#fef08a" emissive="#fef08a" emissiveIntensity={isDriving ? 1.2 : 0.3} /></mesh>
+          <mesh position={[1.11, 0.45, 0.35]}><boxGeometry args={[0.04, 0.12, 0.2]} /><meshStandardMaterial color="#fef08a" emissive="#fef08a" emissiveIntensity={isDriving ? 1.2 : 0.3} /></mesh>
           {[[-0.65, -0.55], [0.65, -0.55], [-0.65, 0.55], [0.65, 0.55]].map(([x, z], i) => (
-            <mesh key={i} position={[x, 0.22, z]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.22, 0.22, 0.14, 16]} />
-              <meshStandardMaterial color="#0f172a" />
+            <group key={i} position={[x, 0.22, z]} rotation={[0, 0, wheelSpin]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+                <cylinderGeometry args={[0.22, 0.22, 0.14, 16]} />
+                <meshStandardMaterial color="#0f172a" />
+              </mesh>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <boxGeometry args={[0.26, 0.16, 0.06]} />
+                <meshStandardMaterial color="#94a3b8" />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      );
+    }
+    case 'palm':
+      return (
+        <group>
+          <mesh position={[0, 0.9, 0]} rotation={[0.08, 0, 0.05]} castShadow><cylinderGeometry args={[0.1, 0.18, 1.9, 10]} /><meshStandardMaterial color="#78350f" /></mesh>
+          {[0, 1.25, 2.5, 3.8, 5.0].map((ang, i) => (
+            <mesh key={i} position={[Math.cos(ang) * 0.45, 1.85, Math.sin(ang) * 0.45]} rotation={[0.35, -ang, 0]} castShadow>
+              <boxGeometry args={[0.9, 0.06, 0.28]} />
+              <meshStandardMaterial color={c} roughness={0.8} />
             </mesh>
+          ))}
+        </group>
+      );
+    case 'bush':
+      return (
+        <group>
+          <mesh position={[0, 0.35, 0]} castShadow><sphereGeometry args={[0.45, 14, 14]} /><meshStandardMaterial color={c} roughness={0.9} /></mesh>
+          <mesh position={[-0.32, 0.26, 0.15]} castShadow><sphereGeometry args={[0.3, 12, 12]} /><meshStandardMaterial color={c} roughness={0.9} /></mesh>
+          <mesh position={[0.3, 0.28, -0.1]} castShadow><sphereGeometry args={[0.32, 12, 12]} /><meshStandardMaterial color={c} roughness={0.9} /></mesh>
+        </group>
+      );
+    case 'hill':
+      return (
+        <mesh position={[0, 0.4, 0]} scale={[2.6, 0.75, 2.2]} receiveShadow castShadow>
+          <sphereGeometry args={[1, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshStandardMaterial color={c} roughness={0.95} />
+        </mesh>
+      );
+    case 'road_segment':
+      return (
+        <group>
+          <mesh position={[0, 0.02, 0]} receiveShadow><boxGeometry args={[6, 0.04, 2.8]} /><meshStandardMaterial color="#334155" roughness={0.9} /></mesh>
+          {[-2, 0, 2].map((x, i) => (
+            <mesh key={i} position={[x, 0.045, 0]}><boxGeometry args={[0.9, 0.01, 0.12]} /><meshStandardMaterial color="#facc15" /></mesh>
           ))}
         </group>
       );
