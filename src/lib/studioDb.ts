@@ -1,3 +1,4 @@
+import type { HumanParams } from './ara3d/core/params';
 import type { CharacterConfig, ProjectDocument } from './editorTypes';
 
 const DB_NAME = 'ces_studio_db';
@@ -209,6 +210,78 @@ export function clearLocalDraft(projectId: string): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.removeItem(`${DRAFT_PREFIX}${projectId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function saveBlobLocal(id: string, data: Uint8Array): Promise<void> {
+  try {
+    const db = await openStudioDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('blobs', 'readwrite');
+      tx.objectStore('blobs').put({ id, data });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Non-fatal cache miss
+  }
+}
+
+export async function loadBlobLocal(id: string): Promise<Uint8Array | null> {
+  try {
+    const db = await openStudioDb();
+    return await new Promise<Uint8Array | null>((resolve, reject) => {
+      const tx = db.transaction('blobs', 'readonly');
+      const req = tx.objectStore('blobs').get(id);
+      req.onsuccess = () => {
+        const res = req.result as { id: string; data: Uint8Array } | undefined;
+        resolve(res?.data ?? null);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export interface Ara3dCharacterEntry {
+  id: string;
+  name: string;
+  params: HumanParams;
+  clipIds: string[];
+  updatedAt: string;
+}
+
+const ARA3D_CHARS_KEY = 'ces_ara3d_characters';
+
+export function listAra3dCharactersLocal(): Ara3dCharacterEntry[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(ARA3D_CHARS_KEY);
+    return raw ? (JSON.parse(raw) as Ara3dCharacterEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAra3dCharacterLocal(entry: Ara3dCharacterEntry): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const list = listAra3dCharactersLocal().filter((c) => c.id !== entry.id);
+    list.unshift(entry);
+    window.localStorage.setItem(ARA3D_CHARS_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function deleteAra3dCharacterLocal(id: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const list = listAra3dCharactersLocal().filter((c) => c.id !== id);
+    window.localStorage.setItem(ARA3D_CHARS_KEY, JSON.stringify(list));
   } catch {
     // Ignore storage errors
   }

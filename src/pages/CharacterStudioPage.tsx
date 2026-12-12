@@ -3,7 +3,8 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import { Check, Download, Plus, Save, Trash2, User } from 'lucide-react';
+import { Check, Download, Plus, Save, Sparkles, Trash2, User } from 'lucide-react';
+import { Ara3dCharacterStudio } from '../components/character/Ara3dCharacterStudio';
 import type {
   CharacterAccessory,
   CharacterConfig,
@@ -135,6 +136,7 @@ function makeNewConfig(): CharacterConfig {
 }
 
 export default function CharacterStudioPage() {
+  const [studioMode, setStudioMode] = useState<'ara3d' | 'cartoon'>('ara3d');
   const { user } = useAuth();
   const { saveCharacterConfig, addObject, projectId } = useEditorStore();
   const [char, setChar] = useState<CharacterConfig>(makeNewConfig);
@@ -229,26 +231,55 @@ export default function CharacterStudioPage() {
         <div>
           <h1 className="text-2xl font-bold text-white">Character Studio</h1>
           <p className="text-sm text-slate-400">
-            Create rigged 3D characters with custom proportions, outfits, expressions, and GLB export.
+            Create realistic rigged 3D humans (Ara 3D Gen) or procedural cartoon characters and add them to the video creator.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setChar(makeNewConfig())} className="btn-secondary text-xs">
-            <Plus size={14} /> New Character
-          </button>
-          <button type="button" onClick={handleSaveCharacter} className="btn-primary text-xs">
-            <Save size={14} /> Save to Library
-          </button>
-          {projectId && (
-            <button type="button" onClick={handleAddToActiveScene} className="btn-secondary text-xs">
-              <User size={14} /> Add to Active Scene
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-white/10 bg-navy-900 p-1">
+            <button
+              type="button"
+              onClick={() => setStudioMode('ara3d')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                studioMode === 'ara3d' ? 'bg-accent text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles size={13} /> Realistic 3D (Ara 3D)
             </button>
+            <button
+              type="button"
+              onClick={() => setStudioMode('cartoon')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                studioMode === 'cartoon' ? 'bg-accent text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <User size={13} /> Cartoon Procedural
+            </button>
+          </div>
+          {studioMode === 'cartoon' && (
+            <>
+              <button type="button" onClick={() => setChar(makeNewConfig())} className="btn-secondary text-xs">
+                <Plus size={14} /> New Character
+              </button>
+              <button type="button" onClick={handleSaveCharacter} className="btn-primary text-xs">
+                <Save size={14} /> Save to Library
+              </button>
+              {projectId && (
+                <button type="button" onClick={handleAddToActiveScene} className="btn-secondary text-xs">
+                  <User size={14} /> Add to Active Scene
+                </button>
+              )}
+              <button type="button" onClick={handleExportGLB} className="btn-secondary text-xs">
+                <Download size={14} /> Export GLB
+              </button>
+            </>
           )}
-          <button type="button" onClick={handleExportGLB} className="btn-secondary text-xs">
-            <Download size={14} /> Export GLB
-          </button>
         </div>
       </div>
+
+      {studioMode === 'ara3d' ? (
+        <Ara3dCharacterStudio />
+      ) : (
+        <>
 
       {status && (
         <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-4 py-2.5 text-sm text-emerald-200">
@@ -445,6 +476,8 @@ export default function CharacterStudioPage() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

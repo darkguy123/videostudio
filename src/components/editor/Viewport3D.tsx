@@ -8,6 +8,38 @@ import { sampleCameraAtTime, sampleObjectAtTime } from '../../lib/animation';
 import type { DialogueLine, LightingPreset, SceneObject } from '../../lib/editorTypes';
 import { ProceduralCharacter, ProceduralEnvironment, ProceduralProp } from './ProceduralAssets';
 import { ImportErrorBoundary, ImportedGLBModel } from './ImportedGLBModel';
+import { ensureAra3dModelUrl } from '../../lib/ara3dService';
+
+function Ara3dLazyModel({ obj, currentTime }: { obj: SceneObject; currentTime: number }) {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(obj.modelUrl ?? null);
+
+  useEffect(() => {
+    if (obj.modelUrl) {
+      setResolvedUrl(obj.modelUrl);
+      return;
+    }
+    if (!obj.ara3dParams) return;
+    let active = true;
+    ensureAra3dModelUrl(obj.ara3dParams, obj.ara3dClipIds)
+      .then((res) => {
+        if (active) setResolvedUrl(res.objectUrl);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [obj.modelUrl, obj.ara3dParams, obj.ara3dClipIds]);
+
+  if (!resolvedUrl) {
+    return (
+      <mesh position={[0, 0.9, 0]}>
+        <boxGeometry args={[0.5, 1.8, 0.35]} />
+        <meshStandardMaterial color="#6366f1" wireframe />
+      </mesh>
+    );
+  }
+  return <ImportedGLBModel url={resolvedUrl} clipSegments={obj.clipSegments} currentTime={currentTime} />;
+}
 
 const LIGHTING: Record<LightingPreset, { ambient: number; dir: number; dirColor: string; bgFallback: string }> = {
   studio: { ambient: 0.75, dir: 1.5, dirColor: '#ffffff', bgFallback: '#0b1226' },
@@ -122,10 +154,14 @@ function SceneNode({
           )}
         </group>
       )}
-      {obj.kind === 'imported' && obj.modelUrl && (
+      {obj.kind === 'imported' && (obj.modelUrl || obj.ara3dParams) && (
         <ImportErrorBoundary>
           <Suspense fallback={null}>
-            <ImportedGLBModel url={obj.modelUrl} clipSegments={obj.clipSegments} currentTime={currentTime} />
+            {obj.modelUrl ? (
+              <ImportedGLBModel url={obj.modelUrl} clipSegments={obj.clipSegments} currentTime={currentTime} />
+            ) : (
+              <Ara3dLazyModel obj={obj} currentTime={currentTime} />
+            )}
           </Suspense>
         </ImportErrorBoundary>
       )}

@@ -1,3 +1,5 @@
+import type { HumanParams } from './ara3d/core/params';
+
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 
 export type LightingPreset = 'studio' | 'daylight' | 'sunset' | 'night';
@@ -181,6 +183,8 @@ export interface SceneObject {
   proceduralPose?: ProceduralPose;
   keyframes?: TransformKeyframe[];
   modelUrl?: string;
+  ara3dParams?: HumanParams;
+  ara3dClipIds?: string[];
   characterConfigId?: string;
   characterConfig?: CharacterConfig;
   materialKind?: MaterialKind;

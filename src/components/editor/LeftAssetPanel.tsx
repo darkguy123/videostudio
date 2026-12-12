@@ -1,8 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Boxes, Building2, DownloadCloud, Eye, EyeOff, Globe, Layers, Lock, Trash2, Unlock, Upload, User } from 'lucide-react';
+import { Boxes, Building2, Dices, DownloadCloud, Eye, EyeOff, Globe, Layers, Loader2, Lock, Sparkles, Trash2, Unlock, Upload, User } from 'lucide-react';
 import { useEditorStore } from '../../lib/editorStore';
 import type { CharacterConfig, CharacterPreset, EnvironmentPreset, PropPreset, SceneObject } from '../../lib/editorTypes';
-import { listCharactersLocal } from '../../lib/studioDb';
+import { listAra3dCharactersLocal, listCharactersLocal, type Ara3dCharacterEntry } from '../../lib/studioDb';
+import {
+  ARA3D_PRESETS,
+  buildAra3dSceneObject,
+  createRandomHumanParams,
+  DEFAULT_ARA3D_CLIPS,
+  DEFAULT_HUMAN_PARAMS,
+  ensureAra3dModelUrl,
+  type HumanParams,
+} from '../../lib/ara3dService';
 import { CHARACTER_LIBRARY } from '../../lib/characterLibrary';
 import {
   getAaPanelConfig,
@@ -85,6 +94,9 @@ export function LeftAssetPanel() {
   const [importErr, setImportErr] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [customChars, setCustomChars] = useState<CharacterConfig[]>([]);
+  const [ara3dChars, setAra3dChars] = useState<Ara3dCharacterEntry[]>([]);
+  const [ara3dPreset, setAra3dPreset] = useState<string>(Object.keys(ARA3D_PRESETS)[0]);
+  const [ara3dBusy, setAra3dBusy] = useState<string | null>(null);
   const [libCategory, setLibCategory] = useState<'All' | LibraryCategory>('All');
   const [libAssets, setLibAssets] = useState<GitHub3DAsset[]>(GITHUB_3D_CATALOG);
   const [aaLibFiles, setAaLibFiles] = useState<AaPanelFileEntry[]>([]);
@@ -99,10 +111,26 @@ export function LeftAssetPanel() {
 
   useEffect(() => {
     listCharactersLocal().then(setCustomChars);
+    setAra3dChars(listAra3dCharactersLocal());
     if (getAaPanelConfig().configured) {
       listAaPanelLibraryFiles().then(setAaLibFiles).catch(() => {});
     }
   }, []);
+
+  const handleAddAra3d = async (params: HumanParams, clipIds: string[] = DEFAULT_ARA3D_CLIPS) => {
+    setImportErr(null);
+    setAra3dBusy(`Generating ${params.name}…`);
+    try {
+      const { objectUrl, clipNames } = await ensureAra3dModelUrl(params, clipIds, (stage) => {
+        setAra3dBusy(stage);
+      });
+      addObject(buildAra3dSceneObject(params, clipIds, objectUrl, clipNames));
+    } catch (err) {
+      setImportErr(err instanceof Error ? err.message : 'Ara 3D character generation failed.');
+    } finally {
+      setAra3dBusy(null);
+    }
+  };
 
   const filteredLib = useMemo(
     () => libAssets.filter((a) => libCategory === 'All' || a.category === libCategory),
@@ -225,6 +253,83 @@ export function LeftAssetPanel() {
               <Upload size={14} /> {importing ? 'Inspecting GLB…' : 'Import GLB / GLTF'}
             </button>
             {importErr && <p className="rounded bg-red-500/10 p-2 text-xs text-red-300">{importErr}</p>}
+            <div className="space-y-2 rounded-lg border border-accent/30 bg-accent/10 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-accent-soft">
+                  <Sparkles size={12} /> Ara 3D Realistic Rig
+                </span>
+                <span className="text-[10px] text-slate-400">Mixamo GLB</span>
+              </div>
+              <select
+                aria-label="Ara 3D Preset"
+                value={ara3dPreset}
+                onChange={(e) => setAra3dPreset(e.target.value)}
+                disabled={!!ara3dBusy}
+                className="input !py-1 text-xs"
+              >
+                {Object.keys(ARA3D_PRESETS).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={!!ara3dBusy}
+                  onClick={() =>
+                    handleAddAra3d({
+                      ...DEFAULT_HUMAN_PARAMS,
+                      ...ARA3D_PRESETS[ara3dPreset],
+                      name: ara3dPreset,
+                    })
+                  }
+                  className="btn-primary flex-1 !py-1.5 text-[11px]"
+                >
+                  {ara3dBusy ? <Loader2 size={12} className="animate-spin" /> : <User size={12} />}
+                  {ara3dBusy ? 'Building…' : 'Add to Scene'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!!ara3dBusy}
+                  onClick={async () => {
+                    setAra3dBusy('Randomizing Ara 3D character…');
+                    try {
+                      const rnd = await createRandomHumanParams();
+                      await handleAddAra3d(rnd);
+                    } catch (err) {
+                      setImportErr(err instanceof Error ? err.message : 'Randomization failed.');
+                      setAra3dBusy(null);
+                    }
+                  }}
+                  className="btn-secondary !px-2 !py-1.5 text-[11px]"
+                  title="Generate random realistic 3D character"
+                >
+                  <Dices size={12} />
+                </button>
+              </div>
+              {ara3dBusy && <p className="text-[10px] text-accent-soft">{ara3dBusy}</p>}
+            </div>
+
+            {ara3dChars.length > 0 && (
+              <>
+                <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-accent-soft">My Ara 3D Characters</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {ara3dChars.map((ac) => (
+                    <button
+                      key={ac.id}
+                      type="button"
+                      disabled={!!ara3dBusy}
+                      onClick={() => handleAddAra3d(ac.params, ac.clipIds)}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-accent/30 bg-navy-800/80 px-2.5 py-2 text-left text-xs text-white hover:border-accent"
+                    >
+                      <span className="truncate">{ac.name}</span>
+                      <span className="shrink-0 text-[10px] text-emerald-300">Rigged</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {customChars.length > 0 && (
               <>
                 <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-accent-soft">My Studio Characters</p>
